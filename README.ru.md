@@ -271,4 +271,5 @@ node app.js setup                            # переприменить опи
 
 - Основа протокола: [aurora-develop/Duck2api](https://github.com/aurora-develop/Duck2api)
 - Написан под платформу Telegram Serverless; VPS-порт, хардненинг челленджа, генерация картинок и метрики
+- Вклад и идеи из форков в v1.4.0: [@BenjiThatFoxGuy](https://github.com/BenjiThatFoxGuy), [@if1y](https://github.com/if1y), [@francyfox](https://github.com/francyfox)
 - MIT — см. [LICENSE](LICENSE)

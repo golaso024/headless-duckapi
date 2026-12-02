@@ -404,7 +404,7 @@ const BAD = 'http://127.0.0.1:' + badServer.address().port;
   assert.equal(resolveEffort('high', mistral), 'none');
   assert.equal(resolveEffort('high', luna, { strict: true }), null);
   assert.equal(resolveEffort('invalid', luna), null);
-  console.log('  âœ“ free:false filtered, live fallback ids, simplified model.efforts clamping');
+  console.log('  ✓ free:false filtered, live fallback ids, simplified model.efforts clamping');
 }
 
 // --- STRICT_MODELS=1 -------------------------------------------------------
@@ -420,7 +420,7 @@ const BAD = 'http://127.0.0.1:' + badServer.address().port;
   assert.equal((await postS({ model: 'gpt-5.6-terra', messages: [{ role: 'user', content: 'hi' }] })).status, 502);
   assert.equal((await postS({ model: 'claude-haiku-4-5', reasoning_effort: 'high', messages: [{ role: 'user', content: 'hi' }] })).status, 400);
   strictServer.close();
-  console.log('  âœ“ STRICT_MODELS: no aliases (404), no restricted swap (502), strict effort (400)');
+  console.log('  ✓ STRICT_MODELS: no aliases (404), no restricted swap (502), strict effort (400)');
 }
 
 // --- lazy SSE headers: 429 before delta -> real HTTP 429; after -> SSE ----
@@ -469,7 +469,7 @@ const BAD = 'http://127.0.0.1:' + badServer.address().port;
   assert.ok(raw.includes('"rate_limit_error"'));
   assert.ok(raw.trim().endsWith('[DONE]'));
   lateServer.close();
-  console.log('  âœ“ lazy SSE headers: pre-delta 429 -> HTTP 429 + retry_after; mid-stream -> SSE error');
+  console.log('  ✓ lazy SSE headers: pre-delta 429 -> HTTP 429 + retry_after; mid-stream -> SSE error');
 }
 
 // --- x-api-key + fractional rate limiter + /v1/models/:id + bad URI --------
@@ -491,7 +491,7 @@ const BAD = 'http://127.0.0.1:' + badServer.address().port;
   assert.equal((await fetch(OPEN + '/v1/models/nope')).status, 404);
   assert.equal((await fetch(OPEN + '/v1/%E0%A4%A')).status, 400);
   mServer.close();
-  console.log('  âœ“ x-api-key, per-key rate limiter, GET /v1/models/:id, malformed URI -> 400');
+  console.log('  ✓ x-api-key, per-key rate limiter, GET /v1/models/:id, malformed URI -> 400');
 }
 
 authServer.close();

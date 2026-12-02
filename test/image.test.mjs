@@ -1,13 +1,13 @@
-// test/image.test.mjs â€” image_url handling, single JPEG->PNG encode, and SSRF guard.
+// test/image.test.mjs — image_url handling, single JPEG->PNG encode, and SSRF guard.
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { imagePartFromUrl } from '../api.js';
 
 let passed = 0;
 function ok(name, cond, extra) {
-  assert.ok(cond, name + (extra ? ' â€” ' + extra : ''));
+  assert.ok(cond, name + (extra ? ' — ' + extra : ''));
   passed++;
-  console.log('  âœ“', name);
+  console.log('  ✓', name);
 }
 
 const JPEG_B64 = '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';

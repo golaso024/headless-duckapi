@@ -209,7 +209,10 @@ export class StreamReply {
 export function friendlyError(err) {
   const s = String(err && err.message ? err.message : err);
   if (/HTTP 418/.test(s)) return 'duck.ai временно не принял запрос (антибот-челлендж). Попробуй ещё раз через минуту.';
-  if (/HTTP 429/.test(s)) return 'Слишком много запросов к duck.ai — немного подожди и повтори.';
+  if (/HTTP 429/.test(s) || (err && err.status === 429)) {
+    const ra = err && err.retryAfter != null ? ' (~' + err.retryAfter + ' сек)' : '';
+    return 'Слишком много запросов к duck.ai — немного подожди' + ra + ' и повтори.';
+  }
   if (/HTTP 40[0-9]/.test(s)) return 'duck.ai отклонил запрос: ' + s.slice(0, 200);
   if (/HTTP 5\d\d/.test(s)) return 'duck.ai вернул серверную ошибку: ' + s.slice(0, 200);
   if (err && err.description) return 'Telegram: ' + err.description;

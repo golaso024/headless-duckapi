@@ -1,4 +1,4 @@
-// test/duckai.test.mjs â€” unit tests for bot/lib/duckai.js and serverless/tgcloud/lib/duckai.js
+// test/duckai.test.mjs — unit tests for bot/lib/duckai.js and serverless/tgcloud/lib/duckai.js
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -8,7 +8,7 @@ import * as serverlessDuckai from '../serverless/tgcloud/lib/duckai.js';
 let passed = 0;
 function ok(name) {
   passed++;
-  console.log('  âœ“', name);
+  console.log('  ✓', name);
 }
 
 const silentLogger = { log() {}, warn() {}, error() {} };
@@ -43,9 +43,9 @@ const silentLogger = { log() {}, warn() {}, error() {} };
   clone.textContent = 'changed';
   assert.equal(span.textContent, 'hello world', 'deep cloneNode must not share _kids');
 
-  const encoded = new win.TextEncoder().encode('ÐŸÑ€Ð¸Ð²ÐµÑ‚');
+  const encoded = new win.TextEncoder().encode('Привет');
   assert.ok(encoded instanceof Uint8Array);
-  assert.equal(new win.TextDecoder().decode(encoded), 'ÐŸÑ€Ð¸Ð²ÐµÑ‚');
+  assert.equal(new win.TextDecoder().decode(encoded), 'Привет');
 
   const digestBuf = await win.crypto.subtle.digest('SHA-256', encoded);
   const gotHex = Buffer.from(digestBuf).toString('hex');
@@ -82,7 +82,7 @@ const silentLogger = { log() {}, warn() {}, error() {} };
 
 // --- createChunkDecoder: split multi-byte UTF-8 across chunks -------------
 {
-  const sample = 'ÐŸÑ€Ð¸Ð²ÐµÑ‚, ðŸ¦† Ð¼Ð¸Ñ€! â€” Ñ‚ÐµÑÑ‚';
+  const sample = 'Привет, 🦆 мир! — тест';
   const raw = new TextEncoder().encode(sample);
   for (const pureJs of [false, true]) {
     const dec = duckai.createChunkDecoder({ pureJs });
@@ -129,8 +129,8 @@ const silentLogger = { log() {}, warn() {}, error() {} };
   duckai.resetFeVersion();
   const challengeB64 = Buffer.from('({ client_hashes: ["x"], meta: {} })', 'utf8').toString('base64');
   const sseBytes = new TextEncoder().encode([
-    'data: {"message":"ÐŸÑ€Ð¸Ð²ÐµÑ‚ "}\n\n',
-    'data: {"message":"ðŸ¦†"}\n\n',
+    'data: {"message":"Привет "}\n\n',
+    'data: {"message":"🦆"}\n\n',
     'data: {"name":"generate-image","data":{"type":"image-title","title":"Duck"}}\n\n',
     'data: {"name":"generate-image","data":{"type":"image-partial","b64Image":"UFJF","width":4,"height":4,"format":"jpeg"}}\n\n',
     'data: {"name":"generate-image","data":{"status":"success","b64Image":"RklO","width":8,"height":8,"format":"png","imageModelDisplayName":"GPT Image","generationDurationMs":120}}\n\n',
@@ -170,8 +170,8 @@ const silentLogger = { log() {}, warn() {}, error() {} };
     onDelta: (d) => deltas.push(d),
     onImageEvent: (ev) => imgEvents.push(ev),
   });
-  assert.deepEqual(deltas, ['ÐŸÑ€Ð¸Ð²ÐµÑ‚ ', 'ðŸ¦†', '!']);
-  assert.equal(out.text, 'ÐŸÑ€Ð¸Ð²ÐµÑ‚ ðŸ¦†!');
+  assert.deepEqual(deltas, ['Привет ', '🦆', '!']);
+  assert.equal(out.text, 'Привет 🦆!');
   assert.equal(out.image.b64, 'RklO');
   assert.equal(out.image.title, 'Duck');
   assert.deepEqual(imgEvents.map((e) => e.type), ['title', 'preview', 'done']);
@@ -268,4 +268,3 @@ const silentLogger = { log() {}, warn() {}, error() {} };
 }
 
 console.log('duckai.test.mjs: %d checks passed', passed);
-

@@ -16,7 +16,7 @@ const FAKE_TOKEN = '123456789:TESTTOKEN_abcdefghijklmnopqrst';
 writeFileSync(path.join(tmp, 'web', 'index.html'), '<!doctype html><title>ok</title>');
 copyFileSync(new URL('../web/avatar.jpg', import.meta.url), path.join(tmp, 'web', 'avatar.jpg'));
 
-const { verifyInitData, startHttpServer, pollLoop } = await import('../app.js');
+const { verifyInitData, startHttpServer, pollLoop, drainChats } = await import('../app.js');
 
 // --- initData verification (canonical Telegram algorithm) ---
 function sign(paramsObj) {
@@ -132,6 +132,10 @@ console.log('  ✓ /api/settings without auth -> {ok:false} envelope');
   }
   console.log('  ✓ HELP HTML: all placeholder <...> tokens properly escaped');
 }
+
+// --- drainChats resolves cleanly when idle --------------------------------
+await drainChats(100);
+console.log('  ✓ drainChats: resolves cleanly when idle');
 
 server.close();
 rmSync(tmp, { recursive: true, force: true });

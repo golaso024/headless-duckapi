@@ -124,7 +124,8 @@ curl http://localhost:8081/v1/chat/completions \
 
 | Endpoint | Description |
 |---|---|
-| `GET /v1/models` | Live model list from duck.ai (static fallback if duck.ai is unreachable) |
+| `GET /v1/models` | Live free model list from duck.ai (`free: false` restricted models filtered; static fallback) |
+| `GET /v1/models/:id` | Single model metadata (`404 model_not_found` if absent) |
 | `POST /v1/chat/completions` | Chat completion, `stream: true/false` — SSE chunks in the OpenAI format |
 | `GET /health` | Liveness probe (also used by the Docker healthcheck) |
 
@@ -139,11 +140,11 @@ Extensions beyond the OpenAI schema, all optional:
 
 | Field | Meaning |
 |---|---|
-| `reasoning_effort: "none" / "low" / "medium"` | duck.ai reasoning effort (validated against the model, so you get a 400 instead of a duck.ai 400). Omitted → the model's own default is used (`none` where advertised, `low` for `tinfoil/gpt-oss-120b`) |
+| `reasoning_effort` | duck.ai reasoning effort (`none`/`low`/`medium`). Unsupported client values (`minimal`/`high`/`xhigh`/`max`) are clamped to `model.efforts` by default (`STRICT_MODELS=1` enforces strict `400`). Omitted → model default |
 | `web_search: true` | duck.ai WebSearch tool |
 | `image: true` | duck.ai GenerateImage tool — the response carries `message.images: ["data:image/…;base64,…"]` (known to work with the GPT models; the bot's default for `/img` is `gpt-6-luna`) |
 
-Set `API_KEY` (in `.env` for the Docker profile — compose picks it up automatically — or in the environment) to require `Authorization: Bearer <API_KEY>`; leave it empty only on a trusted network.
+Set `API_KEY` (in `.env` for the Docker profile — compose picks it up automatically — or in the environment) to require `Authorization: Bearer <API_KEY>` (or `x-api-key`); leave it empty only on a trusted network. Set `PERSIST_TOKENS=1` (or `DATA_DIR`) to cache challenge tokens in a dedicated `DATA_DIR/duck-api.db`, and `STRICT_MODELS=1` to disable model aliasing/fallback.
 
 Multiple keys are supported too: `API_KEYS=k1,k2,k3` — each key gets its own rate-limit bucket (`RATE_LIMIT_RPM`, default 30/min; exceeding returns HTTP 429 with `Retry-After`). This is what lets you share the API without letting one client burn the shared duck.ai quota for everyone.
 
@@ -264,4 +265,5 @@ The same bot was originally built for (and still runs on) Telegram's free Server
 
 - Protocol basis: [aurora-develop/Duck2api](https://github.com/aurora-develop/Duck2api)
 - Built for the Telegram Serverless platform; VPS port, challenge hardening, image generation and metrics
+- Community fork contributions credited in v1.4.0: [@BenjiThatFoxGuy](https://github.com/BenjiThatFoxGuy), [@if1y](https://github.com/if1y), and [@francyfox](https://github.com/francyfox)
 - MIT — see [LICENSE](LICENSE)

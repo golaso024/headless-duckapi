@@ -1,5 +1,5 @@
 // ============================================================================
-// duckai.js v2 â€” DuckDuckGo AI Chat (duck.ai) client, hardened against the
+// duckai.js v2 — DuckDuckGo AI Chat (duck.ai) client, hardened against the
 // antibot. Key change vs v1: the browser mock now behaves like a REAL browser
 // for every check the challenge family uses (verified against 4 captured
 // flavors, Oct 2026):
@@ -339,10 +339,10 @@ function collectText(nodes) {
 }
 
 // ----------------------------------------------------------------------------
-// Browser mock sandbox for the challenge JS â€” realistic edition
+// Browser mock sandbox for the challenge JS — realistic edition
 // ----------------------------------------------------------------------------
 export function buildBrowserMock(ua) {
-  // NOTE: named exactly "NodeList" â€” challenges check constructor.name.
+  // NOTE: named exactly "NodeList" — challenges check constructor.name.
   function NodeList(items) {
     const vals = items || [];
     for (let i = 0; i < vals.length; i++) this[i] = vals[i];
@@ -871,7 +871,7 @@ export function resetFeVersion(fetchFn) {
 function sleep(ms) {
   return new Promise((resolve) => {
     if (typeof setTimeout === 'function') setTimeout(resolve, ms);
-    else resolve(); // no timers in this environment â€” proceed immediately
+    else resolve(); // no timers in this environment — proceed immediately
   });
 }
 
@@ -988,7 +988,7 @@ export async function getToken(fetchFn, opts = {}) {
   }
 
   // One /duckchat/v1/status hit per burst, not N: /duo fires two chats in
-  // parallel, api.js serves whoever calls it â€” without this the 429 window
+  // parallel, api.js serves whoever calls it — without this the 429 window
   // burns on the first burst of cold requests.
   const inflight = inflightTokens.get(key);
   if (inflight) return inflight;
@@ -1066,7 +1066,7 @@ async function makeDurableStream() {
 
 // ----------------------------------------------------------------------------
 // Chat (SSE). onDelta(textChunk) is called as tokens arrive.
-// stats (optional) â€” { bump(field, n?) } â€” feeds bot metrics: solves,
+// stats (optional) — { bump(field, n?) } — feeds bot metrics: solves,
 // fallbacks, 418/429 hits, retries, successes.
 // ----------------------------------------------------------------------------
 export async function chat({ model, messages, effort = 'none', webSearch = false, image = false, fetchFn, signal, onDelta, onImageEvent, store, stats, logger, retry429 = false }) {
@@ -1165,7 +1165,7 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
 
       if (res.status === 429 && !allowRetry429) {
         if (log && log.warn) {
-          log.warn('[duckai] HTTP 429 on chat â€” failing fast (attempt ' + (attempt + 1) + ')' +
+          log.warn('[duckai] HTTP 429 on chat — failing fast (attempt ' + (attempt + 1) + ')' +
             (retryAfter != null ? ', retry-after ' + retryAfter + 's' : ''));
         }
         break;
@@ -1258,4 +1258,3 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
 }
 
 export { bytesToB64 as bytesToBase64, b64ToBytes };
-

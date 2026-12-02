@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// api.js â€” OpenAI-compatible HTTP API over the duck.ai protocol.
+// api.js — OpenAI-compatible HTTP API over the duck.ai protocol.
 //
 // A Telegram-free entrypoint: no BOT_TOKEN, no Bot API. The whole duck.ai
 // client (bot/lib/duckai.js) is standalone, so this file is just a thin HTTP
@@ -7,11 +7,11 @@
 // memory by default, or persisted in SQLite (api-store.js -> DATA_DIR/duck-api.db)
 // when DATA_DIR or PERSIST_TOKENS=1 is configured.
 //
-//   GET  /                        â€” status (also used by the Docker healthcheck)
-//   GET  /health                  â€” same as /
-//   GET  /v1/models               â€” live model list from duck.ai (static fallback)
-//   GET  /v1/models/:id           â€” single model info
-//   POST /v1/chat/completions     â€” chat completion, stream and non-stream
+//   GET  /                        — status (also used by the Docker healthcheck)
+//   GET  /health                  — same as /
+//   GET  /v1/models               — live model list from duck.ai (static fallback)
+//   GET  /v1/models/:id           — single model info
+//   POST /v1/chat/completions     — chat completion, stream and non-stream
 //
 // OpenAI-compatible request/response. Extensions beyond the OpenAI schema:
 //   "reasoning_effort": "none" | "low" | "medium"   (duck.ai reasoning effort)
@@ -25,11 +25,11 @@
 //       RATE_LIMIT_RPM (default 30 for keyed clients; 0 disables),
 //       PROXY_URL (http(s)/socks5 proxy for duck.ai traffic),
 //       STRICT_MODELS ("1" disables model aliasing, family fallback, and
-//         effort clamping â€” exact upstream ids & efforts only),
+//         effort clamping — exact upstream ids & efforts only),
 //       DATA_DIR / PERSIST_TOKENS=1 (persist challenge tokens in duck-api.db).
 //
-// CLI:  node api.js            â€” run the API server
-//       node api.js models     â€” print the model list and exit
+// CLI:  node api.js            — run the API server
+//       node api.js models     — print the model list and exit
 
 import './env.js';
 import { createServer } from 'node:http';
@@ -48,7 +48,7 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Static fallback aligned with live duck.ai models (for moments duck.ai is
-// unreachable â€” /v1/models must stay predictable).
+// unreachable — /v1/models must stay predictable).
 const FALLBACK_MODELS = [
   { id: 'gpt-5.4-mini', name: 'GPT-5.4 mini', provider: 'openai', free: true, image: true, efforts: ['none', 'low', 'medium'] },
   { id: 'gpt-6-luna', name: 'GPT-6 Luna', provider: 'openai', free: true, image: true, efforts: ['none', 'low'] },
@@ -63,7 +63,7 @@ const RESTRICTED_TTL_MS = 5 * 60 * 1000;
 // duck.ai's own model list leads with new flagships that are frequently
 // RESTRICTED for anonymous users (ERR_MODEL_RESTRICTED on chat:
 // gpt-5.6-terra, claude-sonnet-5-5) even though GET /duckchat/v1/models lists
-// them. So the default model and family-alias resolution prefer this order â€”
+// them. So the default model and family-alias resolution prefer this order —
 // models that actually answer on the free tier. Anything not listed keeps the
 // duck.ai order.
 const PREFERRED_MODELS = [
@@ -194,7 +194,7 @@ function isRestricted(restrictedUntil, id) {
 }
 
 // Resolve a client-supplied model id to a live duck.ai model. Exact id wins,
-// then a substring match, then family aliases â€” so stale ids like
+// then a substring match, then family aliases — so stale ids like
 // "gpt-4o-mini" still resolve to a current GPT instead of erroring out.
 // strict = true disables all aliasing (only exact case-insensitive match).
 export function resolveModel(requested, models, strict = false, restrictedUntil = null) {
@@ -275,7 +275,7 @@ export async function chatWithFallback(params, model, models, chat, onModelChang
       if (restricted && i < candidates.length) {
         const next = candidates[i];
         log('[api] model ' + currentModel.id + ' rejected by duck.ai (' + (msg.match(/ERR_MODEL_\w+/) || ['restricted'])[0] +
-          ') â€” retrying with ' + next.id);
+          ') — retrying with ' + next.id);
         currentModel = next;
         currentEffort = resolveEffort(requestedEffort, next, { strict: false }) || defaultEffort(next);
         if (onModelChange) { try { onModelChange(next.id); } catch (e2) {} }
@@ -664,7 +664,7 @@ async function handleChatCompletions(req, res, ctx) {
     if (!headersSent) {
       return upstreamError(res, e, status);
     }
-    // headers already sent â€” report the error as a final chunk + [DONE]
+    // headers already sent — report the error as a final chunk + [DONE]
     try {
       const msg = (e && e.message) || String(e);
       const type = /HTTP 418|HTTP 429/.test(msg) || (e && (e.status === 418 || e.status === 429)) ? 'rate_limit_error'
@@ -763,7 +763,7 @@ export function startApiServer(opts = {}) {
       if (retryAfter > 0) {
         done(429);
         res.setHeader('retry-after', String(retryAfter));
-        return sendError(res, 429, 'rate limit exceeded for this key â€” retry in ' + retryAfter + 's', 'rate_limit_error');
+        return sendError(res, 429, 'rate limit exceeded for this key — retry in ' + retryAfter + 's', 'rate_limit_error');
       }
 
       if (pathname === '/' || pathname === '/health') {
@@ -825,7 +825,7 @@ async function main() {
 
   if (cmd === 'models') {
     const models = usableModels(await duckai.getModels().catch(() => FALLBACK_MODELS));
-    for (const m of models) log((m.free ? 'âœ“' : ' '), m.id, 'â€”', m.name || '', m.image ? '[image]' : '');
+    for (const m of models) log((m.free ? '✓' : ' '), m.id, '—', m.name || '', m.image ? '[image]' : '');
     return;
   }
 
@@ -855,8 +855,8 @@ async function main() {
   const server = await startApiServer({ port, fetchFn, store });
   const hasAuth = Boolean(String(process.env.API_KEYS || process.env.API_KEY || '').trim());
   log('duck.ai OpenAI-compatible API listening on http://0.0.0.0:' + port +
-    (hasAuth ? ' (API_KEY: required)' : ' (API_KEY: not set â€” open to anyone with network access)'));
-  log('POST /v1/chat/completions Â· GET /v1/models Â· GET /health â€” Ctrl+C to stop');
+    (hasAuth ? ' (API_KEY: required)' : ' (API_KEY: not set — open to anyone with network access)'));
+  log('POST /v1/chat/completions · GET /v1/models · GET /health — Ctrl+C to stop');
 
   const shutdown = () => {
     try { server.close(); } catch (e) {}
@@ -876,4 +876,3 @@ if (isMain) {
     process.exit(1);
   });
 }
-

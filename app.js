@@ -145,21 +145,41 @@ export function dispatch(update) {
   chains.set(key, next.finally(() => { if (chains.get(key) === next) chains.delete(key); }));
 }
 
-export async function pollLoop(api, { signal, onUpdate = dispatch } = {}) {
-  let offset = 0;
-  let running = !(signal && signal.aborted);
+const SHUTDOWN_GRACE_MS = 25000;
+
+export function pendingChatsCount() {
+  return chains.size;
+}
+
+export async function drainChats(timeoutMs = SHUTDOWN_GRACE_MS) {
+  const pending = [...chains.values()];
+  if (!pending.length) return;
+  log('waiting for', pending.length, 'active chat(s) to finish…');
+  await Promise.race([
+    Promise.allSettled(pending),
+    sleep(timeoutMs),
+  ]);
+}
+
+function installShutdown({ server, onStop }) {
   let shuttingDown = false;
-  function shutdown(sig) {
+  const shutdown = async (sig) => {
     if (shuttingDown) return;
     shuttingDown = true;
     log('received', sig, '— shutting down…');
-    running = false;
-    setTimeout(() => process.exit(0), 1500).unref();
-  }
-  if (!signal) {
-    process.on('SIGINT', shutdown);
-    process.on('SIGTERM', shutdown);
-  } else {
+    try { if (onStop) onStop(); } catch (e) {}
+    try { if (server) server.close(); } catch (e) {}
+    await drainChats(SHUTDOWN_GRACE_MS);
+    process.exit(0);
+  };
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+}
+
+export async function pollLoop(api, { signal, onUpdate = dispatch } = {}) {
+  let offset = 0;
+  let running = !(signal && signal.aborted);
+  if (signal) {
     signal.addEventListener('abort', () => { running = false; }, { once: true });
   }
 
@@ -269,6 +289,18 @@ export async function main() {
   }
   if (cmd && cmd !== 'run') throw new Error('unknown command: ' + cmd + ' (use: node app.js [setup|config …])');
 
+  // Load update handlers before starting HTTP/polling so incoming events never race.
+  const [message, callbackQuery, myChatMember] = await Promise.all([
+    import('./bot/handlers/message.js'),
+    import('./bot/handlers/callback_query.js'),
+    import('./bot/handlers/my_chat_member.js'),
+  ]);
+  HANDLERS = {
+    message: message.default,
+    callback_query: callbackQuery.default,
+    my_chat_member: myChatMember.default,
+  };
+
   // Mini App / API HTTP server.
   const port = parseInt(process.env.PORT || '8080', 10) || 8080;
   const { default: settingsEndpoint } = await import('./bot/endpoints/settings.js');
@@ -317,18 +349,9 @@ export async function main() {
     await db.insert(config).values({ key: 'vps_setup_done', value: new Date().toISOString() }).run();
   }
 
-  // Load update handlers, then poll forever.
-  const [message, callbackQuery, myChatMember] = await Promise.all([
-    import('./bot/handlers/message.js'),
-    import('./bot/handlers/callback_query.js'),
-    import('./bot/handlers/my_chat_member.js'),
-  ]);
-  HANDLERS = {
-    message: message.default,
-    callback_query: callbackQuery.default,
-    my_chat_member: myChatMember.default,
-  };
-  await pollLoop(api);
+  const stopAc = new AbortController();
+  installShutdown({ server, onStop: () => stopAc.abort() });
+  await pollLoop(api, { signal: stopAc.signal });
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
