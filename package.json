@@ -11,7 +11,7 @@
     "start": "node app.js",
     "api": "node api.js",
     "setup": "node app.js setup",
-    "test": "node test/orm.test.mjs && node test/http.test.mjs && node test/api.test.mjs && node test/image.test.mjs"
+    "test": "node test/orm.test.mjs && node test/http.test.mjs && node test/api.test.mjs && node test/image.test.mjs && node test/duckai.test.mjs"
   },
   "dependencies": {
     "sdk": "file:platform/sdk"

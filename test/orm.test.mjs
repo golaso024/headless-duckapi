@@ -131,5 +131,9 @@ row = await db.select().from(counters)
 assert.deepEqual(row.models, { 'gpt-x': 1 });
 ok('json round-trip (bumpModel upsert)');
 
-rmSync(tmp, { recursive: true, force: true });
+try {
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+} catch (e) {
+  if (!e || (e.code !== 'EPERM' && e.code !== 'EBUSY')) throw e;
+}
 console.log(`\nORM test passed: ${passed} checks`);
