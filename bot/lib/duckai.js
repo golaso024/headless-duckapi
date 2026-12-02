@@ -1,5 +1,5 @@
 // ============================================================================
-// duckai.js v2 — DuckDuckGo AI Chat (duck.ai) client, hardened against the
+// duckai.js v2 â€” DuckDuckGo AI Chat (duck.ai) client, hardened against the
 // antibot. Key change vs v1: the browser mock now behaves like a REAL browser
 // for every check the challenge family uses (verified against 4 captured
 // flavors, Oct 2026):
@@ -15,77 +15,35 @@
 // Ported from aurora-develop/Duck2api protocol (Sep 2026) + flavor analysis.
 // ============================================================================
 
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36';
+const CHROME_MAJOR = '149';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/' + CHROME_MAJOR + '.0.0.0 Safari/537.36';
 const ORIGIN = 'https://duck.ai';
 const STACK = 'Error\nat l (https://duck.ai/dist/duckai-dist/entry.duckai.c0a8c794abcbc8ee2d3c.js:2:1446307)\nat async https://duck.ai/dist/duckai-dist/entry.duckai.c0a8c794abcbc8ee2d3c.js:2:1294181';
 
-// sha256Base64 unchanged from v1 (pure JS, no crypto.subtle dependency)
-function sha256Base64(text) {
-  const str = String(text);
-  const bytes = [];
-  for (let i = 0; i < str.length; i++) {
-    let c = str.charCodeAt(i);
-    if (c < 128) bytes.push(c);
-    else if (c < 2048) { bytes.push((c >> 6) | 192, (c & 63) | 128); }
-    else if (c < 55296 || c >= 57344) { bytes.push((c >> 12) | 224, ((c >> 6) & 63) | 128, (c & 63) | 128); }
-    else { c = 65536 + (((c & 1023) << 10) | (str.charCodeAt(++i) & 1023)); bytes.push((c >> 18) | 240, ((c >> 12) & 63) | 128, ((c >> 6) & 63) | 128, (c & 63) | 128); }
-  }
-  const msgLen = bytes.length;
-  bytes.push(0x80);
-  while (bytes.length % 64 !== 56) bytes.push(0);
-  const bits = msgLen * 8;
-  const hi = Math.floor(bits / 4294967296);
-  const lo = bits % 4294967296;
-  bytes.push(Math.floor(hi / 16777216) & 255, Math.floor(hi / 65536) & 255, Math.floor(hi / 256) & 255, hi & 255,
-             Math.floor(lo / 16777216) & 255, Math.floor(lo / 65536) & 255, Math.floor(lo / 256) & 255, lo & 255);
-  const K = [
-    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
-    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
-    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
-    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
-    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
-    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
-    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
-    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
-  let H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
-  const w = new Array(64);
-  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
-  for (let off = 0; off < bytes.length; off += 64) {
-    for (let i = 0; i < 16; i++) {
-      const j = off + i * 4;
-      w[i] = (bytes[j] << 24) | (bytes[j + 1] << 16) | (bytes[j + 2] << 8) | bytes[j + 3];
-    }
-    for (let i = 16; i < 64; i++) {
-      const s0 = rotr(w[i-15], 7) ^ rotr(w[i-15], 18) ^ (w[i-15] >>> 3);
-      const s1 = rotr(w[i-2], 17) ^ rotr(w[i-2], 19) ^ (w[i-2] >>> 10);
-      w[i] = (w[i-16] + s0 + w[i-7] + s1) | 0;
-    }
-    let [a, b, c, d, e, f, g, h] = H;
-    for (let i = 0; i < 64; i++) {
-      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-      const ch = (e & f) ^ (~e & g);
-      const t1 = (h + S1 + ch + K[i] + w[i]) | 0;
-      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-      const maj = (a & b) ^ (a & c) ^ (b & c);
-      const t2 = (S0 + maj) | 0;
-      h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
-    }
-    H = [(H[0] + a) | 0, (H[1] + b) | 0, (H[2] + c) | 0, (H[3] + d) | 0, (H[4] + e) | 0, (H[5] + f) | 0, (H[6] + g) | 0, (H[7] + h) | 0];
-  }
+const B64C = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function utf8Bytes(s) {
   const out = [];
-  for (let i = 0; i < 8; i++) out.push((H[i] >>> 24) & 0xff, (H[i] >>> 16) & 0xff, (H[i] >>> 8) & 0xff, H[i] & 0xff);
-  let b64 = '';
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  for (let i = 0; i < out.length; i += 3) {
-    const b0 = out[i], b1 = out[i + 1], b2 = out[i + 2];
-    b64 += chars[b0 >> 2] + chars[((b0 & 3) << 4) | ((b1 === undefined ? 0 : b1) >> 4)];
-    b64 += b1 === undefined ? '=' : chars[((b1 & 15) << 2) | ((b2 === undefined ? 0 : b2) >> 6)];
-    b64 += b2 === undefined ? '=' : chars[b2 & 63];
+  for (let i = 0; i < s.length; i++) {
+    let c = s.charCodeAt(i);
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+    else if (c >= 0xd800 && c < 0xdc00 && i + 1 < s.length) {
+      const c2 = s.charCodeAt(++i);
+      if (c2 >= 0xdc00 && c2 < 0xe000) {
+        c = 0x10000 + ((c & 0x3ff) << 10) + (c2 & 0x3ff);
+        out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+      } else {
+        out.push(0xef, 0xbf, 0xbd);
+        i--;
+      }
+    } else if (c >= 0xd800 && c < 0xe000) {
+      out.push(0xef, 0xbf, 0xbd);
+    } else out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
   }
-  return b64;
+  return out;
 }
 
-const B64C = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 function bytesToB64(bytes) {
   let out = '';
   for (let i = 0; i < bytes.length; i += 3) {
@@ -97,6 +55,7 @@ function bytesToB64(bytes) {
   }
   return out;
 }
+
 // b64 -> bytes (binary-safe, no Buffer/atob needed; JPEG-safe).
 function b64ToBytes(b64) {
   const clean = String(b64).replace(/[^A-Za-z0-9+/=]/g, '');
@@ -113,43 +72,94 @@ function b64ToBytes(b64) {
   return out.subarray(0, p);
 }
 
-function utf8Bytes(s) {
-  const out = [];
-  for (let i = 0; i < s.length; i++) {
-    let c = s.charCodeAt(i);
-    if (c < 0x80) out.push(c);
-    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
-    else if (c >= 0xd800 && c < 0xdc00) {
-      const c2 = s.charCodeAt(++i);
-      c = 0x10000 + ((c & 0x3ff) << 10) + (c2 & 0x3ff);
-      out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
-    } else out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
-  }
-  return out;
-}
-function btoaUtf8(s) { return bytesToB64(utf8Bytes(s)); }
-function atobUtf8(b64) {
-  const clean = String(b64).replace(/[^A-Za-z0-9+/=]/g, '');
-  const bytes = [];
-  for (let i = 0; i < clean.length; i += 4) {
-    const e0 = B64C.indexOf(clean[i]), e1 = B64C.indexOf(clean[i + 1]), e2 = clean[i + 2] === '=' ? 0 : B64C.indexOf(clean[i + 2]), e3 = clean[i + 3] === '=' ? 0 : B64C.indexOf(clean[i + 3]);
-    bytes.push((e0 << 2) | (e1 >> 4));
-    if (clean[i + 2] !== '=') bytes.push(((e1 & 15) << 4) | (e2 >> 2));
-    if (clean[i + 3] !== '=') bytes.push(((e2 & 3) << 6) | e3);
-  }
+function utf8Decode(bytes) {
   let out = '';
-  for (let i = 0; i < bytes.length;) {
+  let i = 0;
+  while (i < bytes.length) {
     const c = bytes[i];
-    if (c < 0x80) { out += String.fromCharCode(c); i++; }
-    else if (c < 0xe0) { out += String.fromCharCode(((c & 31) << 6) | (bytes[i + 1] & 63)); i += 2; }
-    else if (c < 0xf0) { out += String.fromCharCode(((c & 15) << 12) | ((bytes[i + 1] & 63) << 6) | (bytes[i + 2] & 63)); i += 3; }
-    else {
+    if (c < 0x80) { out += String.fromCharCode(c); i += 1; }
+    else if (c < 0xe0) {
+      if (i + 1 >= bytes.length) { out += '\ufffd'; break; }
+      out += String.fromCharCode(((c & 31) << 6) | (bytes[i + 1] & 63));
+      i += 2;
+    } else if (c < 0xf0) {
+      if (i + 2 >= bytes.length) { out += '\ufffd'; break; }
+      out += String.fromCharCode(((c & 15) << 12) | ((bytes[i + 1] & 63) << 6) | (bytes[i + 2] & 63));
+      i += 3;
+    } else {
+      if (i + 3 >= bytes.length) { out += '\ufffd'; break; }
       const cp = ((c & 7) << 18) | ((bytes[i + 1] & 63) << 12) | ((bytes[i + 2] & 63) << 6) | (bytes[i + 3] & 63);
       out += String.fromCharCode(0xd800 + ((cp - 0x10000) >> 10), 0xdc00 + ((cp - 0x10000) & 0x3ff));
       i += 4;
     }
   }
   return out;
+}
+
+function btoaUtf8(s) { return bytesToB64(utf8Bytes(s)); }
+function atobUtf8(b64) { return utf8Decode(b64ToBytes(b64)); }
+
+// Pure-JS SHA-256 (no crypto.subtle dependency; reused by both challenge hashing and subtle mock).
+const SHA_K = [
+  0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+  0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+  0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+  0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+  0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+  0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+  0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+  0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
+];
+
+function sha256BytesFromRaw(inputBytes) {
+  const bytes = Array.from(inputBytes);
+  const msgLen = bytes.length;
+  bytes.push(0x80);
+  while (bytes.length % 64 !== 56) bytes.push(0);
+  const bits = msgLen * 8;
+  const hi = Math.floor(bits / 4294967296);
+  const lo = bits % 4294967296;
+  bytes.push(
+    Math.floor(hi / 16777216) & 255, Math.floor(hi / 65536) & 255, Math.floor(hi / 256) & 255, hi & 255,
+    Math.floor(lo / 16777216) & 255, Math.floor(lo / 65536) & 255, Math.floor(lo / 256) & 255, lo & 255
+  );
+  let H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+  const w = new Array(64);
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let off = 0; off < bytes.length; off += 64) {
+    for (let i = 0; i < 16; i++) {
+      const j = off + i * 4;
+      w[i] = (bytes[j] << 24) | (bytes[j + 1] << 16) | (bytes[j + 2] << 8) | bytes[j + 3];
+    }
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + S1 + ch + SHA_K[i] + w[i]) | 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) | 0;
+      h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    H = [(H[0] + a) | 0, (H[1] + b) | 0, (H[2] + c) | 0, (H[3] + d) | 0, (H[4] + e) | 0, (H[5] + f) | 0, (H[6] + g) | 0, (H[7] + h) | 0];
+  }
+  const out = new Uint8Array(32);
+  for (let i = 0; i < 8; i++) {
+    out[i * 4] = (H[i] >>> 24) & 0xff;
+    out[i * 4 + 1] = (H[i] >>> 16) & 0xff;
+    out[i * 4 + 2] = (H[i] >>> 8) & 0xff;
+    out[i * 4 + 3] = H[i] & 0xff;
+  }
+  return out;
+}
+
+function sha256Base64(text) {
+  return bytesToB64(sha256BytesFromRaw(utf8Bytes(String(text))));
 }
 
 function uuidv4() {
@@ -202,6 +212,33 @@ const P_CLOSERS = new Set(['address','article','aside','blockquote','center','de
 // Elements that end button scope.
 const SCOPE_STOPPERS = new Set(['html','table','td','th','caption','applet','marquee','object','template','select','optgroup','option']);
 
+function findTagEnd(html, start) {
+  let quote = '';
+  for (let j = start; j < html.length; j++) {
+    const ch = html[j];
+    if (quote) {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return j;
+    }
+  }
+  return -1;
+}
+
+function parseTagAttrs(raw) {
+  const attrs = {};
+  const re = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let m;
+  while ((m = re.exec(raw))) {
+    const k = m[1].toLowerCase();
+    const v = m[2] !== undefined ? m[2] : (m[3] !== undefined ? m[3] : (m[4] !== undefined ? m[4] : ''));
+    attrs[k] = v;
+  }
+  return attrs;
+}
+
 function parseFragment(html, makeEl) {
   const root = { tag: '#fragment', children: [], _kids: null };
   root._kids = root.children;
@@ -233,50 +270,79 @@ function parseFragment(html, makeEl) {
         if (found > 0) { stack.length = found; continue; }
         if (tag === 'p') {
           // orphan </p>: synthesize an empty <p></p> at the current node
-          const p = makeEl ? makeEl('p') : { tag: 'p', children: [], _kids: [] };
+          const p = makeEl ? makeEl('p') : { tag: 'p', children: [], _kids: [], attributes: {} };
           p.tag = 'p';
           stack[stack.length - 1]._kids.push(p);
         }
         // other unmatched end tags: ignored
       } else {
-        const end = html.indexOf('>', i);
+        const end = findTagEnd(html, i + 1);
         if (end === -1) break; // EOF-in-tag: dropped
         let src = html.slice(i + 1, end);
         i = end + 1;
         const selfClosing = /\/\s*$/.test(src);
-        const tag = (src.replace(/\/\s*$/, '').trim().split(/\s+/)[0] || '').toLowerCase();
+        const body = src.replace(/\/\s*$/, '').trim();
+        const sp = body.search(/\s/);
+        const tag = (sp === -1 ? body : body.slice(0, sp)).toLowerCase();
         if (!tag) continue;
+        const attrRaw = sp === -1 ? '' : body.slice(sp + 1);
         if (P_CLOSERS.has(tag)) closeP();
-        const el = makeEl ? makeEl(tag) : { tag, children: [], _kids: [], attrs: {} };
+        const el = makeEl ? makeEl(tag) : { tag, children: [], _kids: [], attributes: {} };
         el.tag = tag; // bookkeeping used by the parser/serializer
+        if (attrRaw) {
+          const parsedAttrs = parseTagAttrs(attrRaw);
+          if (!el.attributes) el.attributes = {};
+          Object.assign(el.attributes, parsedAttrs);
+        }
+        el.parentNode = stack[stack.length - 1];
         stack[stack.length - 1]._kids.push(el);
         if (!VOID_TAGS.has(tag) && !selfClosing) stack.push(el);
       }
     } else {
       const next = html.indexOf('<', i);
       const text = html.slice(i, next === -1 ? n : next);
-      if (text) stack[stack.length - 1]._kids.push({ text });
+      if (text) stack[stack.length - 1]._kids.push({ text, nodeType: 3 });
       i = next === -1 ? n : next;
     }
   }
   return root;
 }
 
+function serializeAttrs(attrs) {
+  if (!attrs) return '';
+  let out = '';
+  for (const k of Object.keys(attrs)) {
+    const v = String(attrs[k]).replace(/"/g, '&quot;');
+    out += ' ' + k + '="' + v + '"';
+  }
+  return out;
+}
+
 function serializeNodes(nodes) {
   let out = '';
   for (const nd of nodes) {
     if (nd.text !== undefined) { out += nd.text; continue; }
-    if (VOID_TAGS.has(nd.tag)) { out += '<' + nd.tag + '>'; continue; }
-    out += '<' + nd.tag + '>' + serializeNodes(nd._kids || nd.children) + '</' + nd.tag + '>';
+    const attrs = serializeAttrs(nd.attributes);
+    if (VOID_TAGS.has(nd.tag)) { out += '<' + nd.tag + attrs + '>'; continue; }
+    out += '<' + nd.tag + attrs + '>' + serializeNodes(nd._kids || nd.children) + '</' + nd.tag + '>';
+  }
+  return out;
+}
+
+function collectText(nodes) {
+  let out = '';
+  for (const nd of nodes || []) {
+    if (nd.text !== undefined) out += nd.text;
+    else out += collectText(nd._kids || nd.children);
   }
   return out;
 }
 
 // ----------------------------------------------------------------------------
-// Browser mock sandbox for the challenge JS — realistic edition
+// Browser mock sandbox for the challenge JS â€” realistic edition
 // ----------------------------------------------------------------------------
 export function buildBrowserMock(ua) {
-  // NOTE: named exactly "NodeList" — challenges check constructor.name.
+  // NOTE: named exactly "NodeList" â€” challenges check constructor.name.
   function NodeList(items) {
     const vals = items || [];
     for (let i = 0; i < vals.length; i++) this[i] = vals[i];
@@ -287,14 +353,14 @@ export function buildBrowserMock(ua) {
   const makeNodeList = (items) => new NodeList(items);
 
   function Element(tagName) {
-    const name = String(tagName || '').toUpperCase();
-    this.tagName = name;
+    const name = String(tagName || '').toLowerCase();
+    this.tag = name;
+    this.tagName = name.toUpperCase();
     this.nodeType = 1;
-    this.nodeName = name;
+    this.nodeName = this.tagName;
     this.parentNode = null;
     this.ownerDocument = null;
     this.attributes = {};
-    this.textContent = '';
     this.srcdoc = '';
     this.src = '';
     this.style = {
@@ -308,19 +374,36 @@ export function buildBrowserMock(ua) {
     this.clientHeight = 1;
     this._kids = [];
     const self = this;
+    Object.defineProperty(this, 'textContent', {
+      get() { return collectText(self._kids); },
+      set(v) {
+        const s = v == null ? '' : String(v);
+        self._kids = s ? [{ text: s, nodeType: 3 }] : [];
+      },
+      configurable: true,
+    });
     // innerHTML: HTML5-ish parse on set (real browser normalization),
     // normalized serialize on get.
     Object.defineProperty(this, 'innerHTML', {
       get() { return serializeNodes(self._kids); },
-      set(v) { self._kids = parseFragment(String(v), (t) => new Element(t))._kids; },
+      set(v) {
+        const parsed = parseFragment(String(v), (t) => {
+          const el = createElementMock(t);
+          el.ownerDocument = self.ownerDocument;
+          return el;
+        });
+        self._kids = parsed._kids;
+        for (const k of self._kids) if (k.nodeType === 1) k.parentNode = self;
+      },
       configurable: true,
     });
     // live HTMLCollection-ish view (challenge reads .length after appendChild)
     Object.defineProperty(this, 'children', {
       get() {
+        const elems = self._kids.filter((k) => k.text === undefined);
         return {
-          get length() { return self._kids.length; },
-          item(i) { return self._kids[i] || null; },
+          get length() { return elems.length; },
+          item(i) { return elems[i] || null; },
         };
       },
       set() {},
@@ -329,11 +412,25 @@ export function buildBrowserMock(ua) {
   }
   Element.prototype.appendChild = function (child) { child.parentNode = this; child.ownerDocument = this.ownerDocument; this._kids.push(child); return child; };
   Element.prototype.removeChild = function (child) { const i = this._kids ? this._kids.indexOf(child) : -1; if (i >= 0) this._kids.splice(i, 1); child.parentNode = null; return child; };
-  // selector engine: '*', 'tag', '#id' over the subtree
+  // selector engine: '*', 'tag', '#id', '.class', 'tag#id', 'tag.class'
   function matches(el, sel) {
     const s = String(sel).trim();
     if (s === '*') return true;
-    if (s.startsWith('#')) return (el.attributes && el.attributes.id) === s.slice(1);
+    const hashIdx = s.indexOf('#');
+    if (hashIdx >= 0) {
+      const tagPart = s.slice(0, hashIdx);
+      const idPart = s.slice(hashIdx + 1);
+      if (tagPart && (!el.tagName || el.tagName.toLowerCase() !== tagPart.toLowerCase())) return false;
+      return (el.attributes && el.attributes.id) === idPart;
+    }
+    const dotIdx = s.indexOf('.');
+    if (dotIdx >= 0) {
+      const tagPart = s.slice(0, dotIdx);
+      const clsPart = s.slice(dotIdx + 1);
+      if (tagPart && (!el.tagName || el.tagName.toLowerCase() !== tagPart.toLowerCase())) return false;
+      const cls = String((el.attributes && el.attributes.class) || '').split(/\s+/);
+      return cls.includes(clsPart);
+    }
     return el.tagName && el.tagName.toLowerCase() === s.toLowerCase();
   }
   function walk(el, sel, out) {
@@ -346,14 +443,30 @@ export function buildBrowserMock(ua) {
   }
   Element.prototype.querySelectorAll = function (sel) { return makeNodeList(walk(this, sel, [])); };
   Element.prototype.querySelector = function (sel) { const r = walk(this, sel, []); return r[0] || null; };
-  Element.prototype.getAttribute = function (n) { return this.attributes[String(n)] || null; };
-  Element.prototype.setAttribute = function (n, v) { this.attributes[String(n)] = String(v); };
+  Element.prototype.getAttribute = function (n) {
+    const k = String(n).toLowerCase();
+    return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null;
+  };
+  Element.prototype.setAttribute = function (n, v) { this.attributes[String(n).toLowerCase()] = String(v); };
   Element.prototype.getBoundingClientRect = function () { return { width: 1, height: 1, top: 0, right: 1, bottom: 1, left: 0, x: 0, y: 0 }; };
   Element.prototype.addEventListener = function () {};
   Element.prototype.removeEventListener = function () {};
   Element.prototype.focus = function () {};
   Element.prototype.blur = function () {};
-  Element.prototype.cloneNode = function () { return Object.create(this); };
+  Element.prototype.cloneNode = function (deep = false) {
+    const copy = createElementMock(this.tagName);
+    copy.ownerDocument = this.ownerDocument;
+    copy.attributes = Object.assign({}, this.attributes);
+    copy.srcdoc = this.srcdoc;
+    copy.src = this.src;
+    if (deep) {
+      for (const k of this._kids) {
+        if (k.text !== undefined) copy._kids.push({ text: k.text, nodeType: 3 });
+        else if (typeof k.cloneNode === 'function') copy.appendChild(k.cloneNode(true));
+      }
+    }
+    return copy;
+  };
 
   function HTMLElement() { Element.apply(this, arguments); }
   HTMLElement.prototype = Object.create(Element.prototype);
@@ -375,6 +488,34 @@ export function buildBrowserMock(ua) {
     if (t === 'script') return new HTMLScriptElement(t);
     return new Element(t);
   }
+
+  function TextEncoderMock() {}
+  TextEncoderMock.prototype.encode = function (s) {
+    return new Uint8Array(utf8Bytes(s == null ? '' : String(s)));
+  };
+  function TextDecoderMock() {}
+  TextDecoderMock.prototype.decode = function (b) {
+    if (!b) return '';
+    const bytes = b instanceof Uint8Array ? b : new Uint8Array(b.buffer ? b.buffer : b);
+    return utf8Decode(bytes);
+  };
+
+  const cryptoMock = {
+    subtle: {
+      digest(alg, data) {
+        const name = (typeof alg === 'string' ? alg : (alg && alg.name) || '').toUpperCase();
+        if (name !== 'SHA-256') return Promise.resolve(new ArrayBuffer(32));
+        const bytes = data instanceof Uint8Array
+          ? data
+          : new Uint8Array(data && data.buffer ? data.buffer : (data || []));
+        return Promise.resolve(sha256BytesFromRaw(bytes).buffer);
+      },
+    },
+    getRandomValues(arr) {
+      for (let i = 0; i < arr.length; i++) arr[i] = Math.floor(Math.random() * 256);
+      return arr;
+    },
+  };
 
   const navigatorMock = {
     userAgent: ua,
@@ -453,7 +594,6 @@ export function buildBrowserMock(ua) {
   }
 
   const doc = makeDocument();
-
   const contentDoc = makeDocument();
   contentDoc.defaultView = null;
 
@@ -467,12 +607,9 @@ export function buildBrowserMock(ua) {
     BigInt64Array, BigUint64Array, ArrayBuffer, SharedArrayBuffer, DataView,
     BigInt, parseInt, parseFloat, isNaN, isFinite,
     encodeURIComponent, decodeURIComponent, encodeURI, decodeURI,
-    TextEncoder: { encode(s) { return utf8Bytes(String(s)); } },
-    TextDecoder: { decode(b) { return utf8Decode(b); } },
-    crypto: {
-      subtle: { digest() { return Promise.resolve(new ArrayBuffer(32)); } },
-      getRandomValues(arr) { for (let i = 0; i < arr.length; i++) arr[i] = Math.floor(Math.random() * 256); return arr; },
-    },
+    TextEncoder: TextEncoderMock,
+    TextDecoder: TextDecoderMock,
+    crypto: cryptoMock,
     Element, HTMLElement, HTMLDivElement, HTMLIFrameElement, HTMLScriptElement, NodeList,
     navigator: navigatorMock,
     document: contentDoc,
@@ -510,9 +647,9 @@ export function buildBrowserMock(ua) {
     BigInt64Array, BigUint64Array, ArrayBuffer, SharedArrayBuffer, DataView,
     BigInt, parseInt, parseFloat, isNaN, isFinite,
     encodeURIComponent, decodeURIComponent, encodeURI, decodeURI,
-    TextEncoder: contentWin.TextEncoder,
-    TextDecoder: contentWin.TextDecoder,
-    crypto: contentWin.crypto,
+    TextEncoder: TextEncoderMock,
+    TextDecoder: TextDecoderMock,
+    crypto: cryptoMock,
     Element,
     HTMLElement,
     HTMLDivElement,
@@ -574,38 +711,74 @@ export function buildBrowserMock(ua) {
 // isolate's real global, not the mock window. Rewrite the idiom so the check
 // matches a real browser (where it equals `window`).
 function normalizeChallengeSource(js) {
-  return String(js).replace(
-    /\(\s*function\s*\(\s*\)\s*\{\s*return\s+this\s*;?\s*\}\s*\(\s*\)\s*\)/g,
-    '(function(){return window;})()'
-  );
+  return String(js)
+    .replace(
+      /(?:\(\s*|[!+~-]\s*)?function\s*\(\s*\)\s*\{\s*return\s+this\s*;?\s*\}(?:\s*\))?\s*\(\s*\)\s*\)?/g,
+      '(function(){return window;})()'
+    )
+    .replace(
+      /\(\s*\(\s*\)\s*=>\s*this\s*\)\s*\(\s*\)/g,
+      '(function(){return window;})()'
+    );
 }
 
 // ----------------------------------------------------------------------------
-// SSE chunk decoding (no TextDecoder dependency)
+// Stateful SSE UTF-8 chunk decoder (handles multi-byte chars split across chunks)
 // ----------------------------------------------------------------------------
-function decodeChunk(chunk) {
-  if (typeof chunk === 'string') return chunk;
-  const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
-  return utf8Decode(bytes);
-}
-
-function utf8Decode(bytes) {
-  let out = '';
-  let i = 0;
-  while (i < bytes.length) {
-    const c = bytes[i];
-    if (c < 0x80) { out += String.fromCharCode(c); i += 1; }
-    else if (c < 0xe0) { out += String.fromCharCode(((c & 31) << 6) | (bytes[i + 1] & 63)); i += 2; }
-    else if (c < 0xf0) {
-      out += String.fromCharCode(((c & 15) << 12) | ((bytes[i + 1] & 63) << 6) | (bytes[i + 2] & 63));
-      i += 3;
-    } else {
-      const cp = ((c & 7) << 18) | ((bytes[i + 1] & 63) << 12) | ((bytes[i + 2] & 63) << 6) | (bytes[i + 3] & 63);
-      out += String.fromCharCode(0xd800 + ((cp - 0x10000) >> 10), 0xdc00 + ((cp - 0x10000) & 0x3ff));
-      i += 4;
-    }
+export function createChunkDecoder({ pureJs = false } = {}) {
+  if (!pureJs && typeof TextDecoder === 'function') {
+    const td = new TextDecoder('utf-8');
+    return {
+      push(chunk) {
+        if (typeof chunk === 'string') return chunk;
+        const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+        return td.decode(bytes, { stream: true });
+      },
+      flush() { return td.decode(); },
+    };
   }
-  return out;
+  let carry = [];
+  return {
+    push(chunk) {
+      if (typeof chunk === 'string') return chunk;
+      const incoming = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+      let bytes;
+      if (carry.length) {
+        bytes = new Uint8Array(carry.length + incoming.length);
+        bytes.set(carry, 0);
+        bytes.set(incoming, carry.length);
+        carry = [];
+      } else {
+        bytes = incoming;
+      }
+      let out = '';
+      let i = 0;
+      while (i < bytes.length) {
+        const c = bytes[i];
+        if (c < 0x80) { out += String.fromCharCode(c); i += 1; }
+        else if (c < 0xe0) {
+          if (i + 1 >= bytes.length) { carry = Array.from(bytes.subarray(i)); break; }
+          out += String.fromCharCode(((c & 31) << 6) | (bytes[i + 1] & 63));
+          i += 2;
+        } else if (c < 0xf0) {
+          if (i + 2 >= bytes.length) { carry = Array.from(bytes.subarray(i)); break; }
+          out += String.fromCharCode(((c & 15) << 12) | ((bytes[i + 1] & 63) << 6) | (bytes[i + 2] & 63));
+          i += 3;
+        } else {
+          if (i + 3 >= bytes.length) { carry = Array.from(bytes.subarray(i)); break; }
+          const cp = ((c & 7) << 18) | ((bytes[i + 1] & 63) << 12) | ((bytes[i + 2] & 63) << 6) | (bytes[i + 3] & 63);
+          out += String.fromCharCode(0xd800 + ((cp - 0x10000) >> 10), 0xdc00 + ((cp - 0x10000) & 0x3ff));
+          i += 4;
+        }
+      }
+      return out;
+    },
+    flush() {
+      if (!carry.length) return '';
+      carry = [];
+      return '\ufffd';
+    },
+  };
 }
 
 // ----------------------------------------------------------------------------
@@ -625,7 +798,7 @@ export async function solveChallenge(challengeB64, { ua = UA, origin = ORIGIN, s
     const argNames = Object.keys(params);
     const argVals = argNames.map((k) => params[k]);
     const fn = new Function(...argNames, 'return (' + jsCode + ');');
-    let result = fn(...argVals);
+    let result = fn.apply(params.window, argVals);
     if (result && typeof result.then === 'function') result = await result;
     if (!result || typeof result !== 'object') throw new Error('challenge did not return an object');
     if (!Array.isArray(result.client_hashes)) throw new Error('challenge returned no client_hashes');
@@ -660,7 +833,7 @@ function baseHeaders() {
     'content-type': 'application/json',
     'origin': ORIGIN,
     'referer': ORIGIN + '/',
-    'sec-ch-ua': '"Google Chrome";v="149", "Chromium";v="149", "Not)A;Brand";v="24"',
+    'sec-ch-ua': '"Google Chrome";v="' + CHROME_MAJOR + '", "Chromium";v="' + CHROME_MAJOR + '", "Not)A;Brand";v="24"',
     'sec-ch-ua-mobile': '?0',
     'sec-ch-ua-platform': '"Windows"',
     'sec-fetch-dest': 'empty',
@@ -673,23 +846,51 @@ function baseHeaders() {
 }
 
 // ----------------------------------------------------------------------------
-// Token + frontend-metadata caches (L1 in-process, L2 optional store)
+// Token + frontend-metadata caches (L1 per-fetchFn, L2 optional store)
 // ----------------------------------------------------------------------------
 const TOKEN_TTL_MS = 9 * 60 * 1000;
 const FE_TTL_MS = 25 * 60 * 1000;
 
-let cachedToken = null;
-let cachedFeMeta = null;
+const DEFAULT_FETCH_KEY = {};
+let tokenCaches = new WeakMap();
+let feMetaCaches = new WeakMap();
+const inflightTokens = new WeakMap();
+const inflightFeMetas = new WeakMap();
 
-export function resetToken() { cachedToken = null; }
-export function resetFeVersion() { cachedFeMeta = null; }
+const cacheKey = (fetchFn) => (typeof fetchFn === 'function' ? fetchFn : DEFAULT_FETCH_KEY);
+
+export function resetToken(fetchFn) {
+  if (fetchFn !== undefined) tokenCaches.delete(cacheKey(fetchFn));
+  else tokenCaches = new WeakMap();
+}
+export function resetFeVersion(fetchFn) {
+  if (fetchFn !== undefined) feMetaCaches.delete(cacheKey(fetchFn));
+  else feMetaCaches = new WeakMap();
+}
 
 function sleep(ms) {
   return new Promise((resolve) => {
     if (typeof setTimeout === 'function') setTimeout(resolve, ms);
-    else resolve(); // no timers in this environment — proceed immediately
+    else resolve(); // no timers in this environment â€” proceed immediately
   });
 }
+
+// Retry-After may be delta-seconds or an HTTP date; normalised to seconds.
+export function parseRetryAfter(v) {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  if (Number.isFinite(n) && n >= 0) return Math.ceil(n);
+  const t = Date.parse(v);
+  if (!Number.isNaN(t)) return Math.max(0, Math.ceil((t - Date.now()) / 1000));
+  return null;
+}
+
+// A 429 from duck.ai is an IP rate limit / lockout, not a bad token: looping on
+// it only extends the lockout and delays the error the caller needs in order to
+// retry somewhere else. Fail fast unless DUCKAI_RETRY_429=1 restores the loop.
+const RETRY_429 = String(
+  (globalThis.process && globalThis.process.env && globalThis.process.env.DUCKAI_RETRY_429) || ''
+) === '1';
 
 async function fromStore(store, key, ttlMs) {
   if (!store) return null;
@@ -698,17 +899,17 @@ async function fromStore(store, key, ttlMs) {
     if (!raw) return null;
     const obj = JSON.parse(raw);
     if (!obj || !obj.v || !obj.ts || Date.now() - obj.ts > ttlMs) return null;
-    return obj.v;
+    return { value: obj.v, ts: obj.ts };
   } catch (e) { return null; }
 }
 
-async function toStore(store, key, value) {
+async function toStore(store, key, value, ts = Date.now()) {
   if (!store) return;
-  try { await store.set(key, JSON.stringify({ v: value, ts: Date.now() })); } catch (e) {}
+  try { await store.set(key, JSON.stringify({ v: value, ts })); } catch (e) {}
 }
 
-export async function clearStoredToken(store) {
-  cachedToken = null;
+export async function clearStoredToken(store, fetchFn) {
+  resetToken(fetchFn);
   if (!store) return;
   try { await store.set('duckai_token', null); } catch (e) {}
 }
@@ -721,28 +922,49 @@ function stackFromEntryUrl(url) {
 
 export async function getFeMeta(fetchFn, opts = {}) {
   const f = fetchFn || fetch;
+  const key = cacheKey(fetchFn);
   const store = opts.store || null;
-  if (cachedFeMeta && Date.now() - cachedFeMeta.ts < FE_TTL_MS) return cachedFeMeta.value;
+  const log = opts.logger || console;
+
+  const l1 = feMetaCaches.get(key);
+  if (l1 && Date.now() - l1.ts < FE_TTL_MS) return l1.value;
+
   const stored = await fromStore(store, 'duckai_fe_meta', FE_TTL_MS);
-  if (stored) { cachedFeMeta = { value: stored, ts: Date.now() }; return stored; }
+  if (stored) {
+    feMetaCaches.set(key, stored);
+    return stored.value;
+  }
 
-  const headers = Object.assign({}, baseHeaders(), { accept: 'text/html' });
-  const res = await f('https://duck.ai/', { method: 'GET', headers });
-  const html = await res.text();
-  const t = html.match(/data-version-tag="([^"]+)"/);
-  const s = html.match(/data-version-sha="([^"]+)"/);
-  if (!t || !s) throw new Error('fe-version: metadata not found');
+  const inflight = inflightFeMetas.get(key);
+  if (inflight) return inflight;
 
-  const feVersion = t[1] + '-' + s[1];
-  let stack = STACK;
-  const entry = html.match(ENTRY_RE);
-  if (entry) stack = stackFromEntryUrl(entry[0]);
-  const value = { feVersion, stack, entry: entry ? entry[0] : null };
+  const job = (async () => {
+    const headers = Object.assign({}, baseHeaders(), { accept: 'text/html' });
+    const res = await f('https://duck.ai/', { method: 'GET', headers });
+    if (!res.ok) throw new Error('fe-version: HTTP ' + res.status);
+    const html = await res.text();
+    const t = html.match(/data-version-tag="([^"]+)"/);
+    const s = html.match(/data-version-sha="([^"]+)"/);
+    if (!t || !s) throw new Error('fe-version: metadata not found');
 
-  cachedFeMeta = { value, ts: Date.now() };
-  await toStore(store, 'duckai_fe_meta', value);
-  console.log('[duckai] fe meta refreshed: ' + feVersion + (value.entry ? ' (' + value.entry.slice(-40) + ')' : ''));
-  return value;
+    const feVersion = t[1] + '-' + s[1];
+    let stack = STACK;
+    const entry = html.match(ENTRY_RE);
+    if (entry) stack = stackFromEntryUrl(entry[0]);
+    const value = { feVersion, stack, entry: entry ? entry[0] : null };
+
+    const ts = Date.now();
+    feMetaCaches.set(key, { value, ts });
+    await toStore(store, 'duckai_fe_meta', value, ts);
+    if (log && log.log) log.log('[duckai] fe meta refreshed: ' + feVersion + (value.entry ? ' (' + value.entry.slice(-40) + ')' : ''));
+    return value;
+  })();
+  inflightFeMetas.set(key, job);
+  try {
+    return await job;
+  } finally {
+    inflightFeMetas.delete(key);
+  }
 }
 
 export async function getFeVersion(fetchFn, opts = {}) {
@@ -750,34 +972,50 @@ export async function getFeVersion(fetchFn, opts = {}) {
   return meta.feVersion;
 }
 
-let inflightToken = null; // single-flight: concurrent callers share one challenge solve
-
 export async function getToken(fetchFn, opts = {}) {
   const f = fetchFn || fetch;
+  const key = cacheKey(fetchFn);
   const store = opts.store || null;
-  if (cachedToken && Date.now() - cachedToken.ts < TOKEN_TTL_MS) return cachedToken.value;
+  const log = opts.logger || console;
+
+  const l1 = tokenCaches.get(key);
+  if (l1 && Date.now() - l1.ts < TOKEN_TTL_MS) return l1.value;
+
   const stored = await fromStore(store, 'duckai_token', TOKEN_TTL_MS);
-  if (stored) { cachedToken = { value: stored, ts: Date.now() }; return stored; }
+  if (stored) {
+    tokenCaches.set(key, stored);
+    return stored.value;
+  }
 
   // One /duckchat/v1/status hit per burst, not N: /duo fires two chats in
-  // parallel, api.js serves whoever calls it — without this the 429 window
+  // parallel, api.js serves whoever calls it â€” without this the 429 window
   // burns on the first burst of cold requests.
-  if (inflightToken) return inflightToken;
-  inflightToken = (async () => {
+  const inflight = inflightTokens.get(key);
+  if (inflight) return inflight;
+
+  const job = (async () => {
     const headers = Object.assign({}, baseHeaders(), { accept: '*/*', 'x-vqd-accept': '1' });
     const res = await f(ORIGIN + '/duckchat/v1/status', { method: 'GET', headers });
     const challenge = res.headers.get('x-vqd-hash-1');
-    if (!challenge) throw new Error('status: no x-vqd-hash-1 header (HTTP ' + res.status + ')');
+    if (!challenge) {
+      const err = new Error('status: no x-vqd-hash-1 header (HTTP ' + res.status + ')');
+      err.status = res.status;
+      const ra = parseRetryAfter(res.headers.get('retry-after'));
+      if (ra != null) err.retryAfter = ra;
+      throw err;
+    }
     const { token, fallback } = await solveChallenge(challenge, { ua: UA, stack: opts.stack || STACK });
-    console.log('[duckai] challenge solved, fallback=' + fallback);
-    cachedToken = { value: token, ts: Date.now() };
-    await toStore(store, 'duckai_token', token);
+    if (log && log.log) log.log('[duckai] challenge solved, fallback=' + fallback);
+    const ts = Date.now();
+    tokenCaches.set(key, { value: token, ts });
+    await toStore(store, 'duckai_token', token, ts);
     return token;
   })();
+  inflightTokens.set(key, job);
   try {
-    return await inflightToken;
+    return await job;
   } finally {
-    inflightToken = null;
+    inflightTokens.delete(key);
   }
 }
 
@@ -801,33 +1039,41 @@ export async function getModels(fetchFn) {
 }
 
 // ----------------------------------------------------------------------------
-// Fallback RSA public key (used when crypto.subtle is unavailable).
+// RSA public key for durableStream (cached in-process with TTL; fallback JWK
+// used when crypto.subtle is unavailable).
 // ----------------------------------------------------------------------------
 const FALLBACK_JWK = {kty:"RSA",alg:"RSA-OAEP-256",e:"AQAB",n:"sC3nTTARmuTwcvF0Qu1cpYs65QvNyuIeLySJ0AKaGKB-4B9gVyZC0FO45VeDx8GzYR9mJ_vLCX_B8xusFA3fmQ98LYo1XsJbpLaGky0l5BVE1cfIhMYkm209a2v5R6CVZddrdzdBzRaLGAa1cwhA4RlArEa_Gp61CA61dbIpaKhwAHjejU5ijIrjxnPNriqhcs0AvUtAJVOCqLjn5MGi7Fpy_oD3w3-E36PgMFZGItqxUq3woG7bhqs7bf1K-vthYYFB8WVf3yZ0JxdJrYCdiwzaMve7pk1HehNGsnRKHvUI0hvF3O7q3HNe7WCnoxEpBG3O5HJgHOLanyakdunTow",use:"enc",ext:true,key_ops:["encrypt"]};
+const JWK_TTL_MS = 10 * 60 * 1000;
+let cachedJwk = null;
 
 async function makeDurableStream() {
-  let jwk = null;
-  try {
-    if (typeof crypto !== 'undefined' && crypto.subtle) {
-      const kp = await crypto.subtle.generateKey(
-        { name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
-        true, ['encrypt', 'decrypt']);
-      const k = await crypto.subtle.exportKey('jwk', kp.publicKey);
-      jwk = { kty: k.kty, alg: 'RSA-OAEP-256', e: k.e, n: k.n, use: 'enc', ext: true, key_ops: ['encrypt'] };
-    }
-  } catch (e) { /* fall through */ }
+  let jwk = cachedJwk && (Date.now() - cachedJwk.ts < JWK_TTL_MS) ? cachedJwk.jwk : null;
+  if (!jwk) {
+    try {
+      if (typeof crypto !== 'undefined' && crypto.subtle) {
+        const kp = await crypto.subtle.generateKey(
+          { name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+          true, ['encrypt', 'decrypt']);
+        const k = await crypto.subtle.exportKey('jwk', kp.publicKey);
+        jwk = { kty: k.kty, alg: 'RSA-OAEP-256', e: k.e, n: k.n, use: 'enc', ext: true, key_ops: ['encrypt'] };
+        cachedJwk = { jwk, ts: Date.now() };
+      }
+    } catch (e) { /* fall through */ }
+  }
   if (!jwk) jwk = FALLBACK_JWK;
   return { messageId: uuidv4(), conversationId: uuidv4(), publicKey: jwk };
 }
 
 // ----------------------------------------------------------------------------
 // Chat (SSE). onDelta(textChunk) is called as tokens arrive.
-// stats (optional) — { bump(field, n?) } — feeds bot metrics: solves,
+// stats (optional) â€” { bump(field, n?) } â€” feeds bot metrics: solves,
 // fallbacks, 418/429 hits, retries, successes.
 // ----------------------------------------------------------------------------
-export async function chat({ model, messages, effort = 'none', webSearch = false, image = false, fetchFn, signal, onDelta, onImageEvent, store, stats }) {
+export async function chat({ model, messages, effort = 'none', webSearch = false, image = false, fetchFn, signal, onDelta, onImageEvent, store, stats, logger, retry429 = false }) {
   const f = fetchFn || fetch;
+  const log = logger || console;
   const bump = (k, n) => { try { if (stats && stats.bump) stats.bump(k, n); } catch (e) {} };
+  const allowRetry429 = retry429 || RETRY_429;
 
   const body = {
     model,
@@ -849,24 +1095,37 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
   let lastErr = null;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (signal && signal.aborted) {
+      const err = new Error('aborted');
+      err.name = 'AbortError';
+      throw err;
+    }
+
     let stack = STACK;
     let feVersion = '';
     try {
-      const meta = await getFeMeta(f, { store });
+      const meta = await getFeMeta(fetchFn, { store, logger: log });
       feVersion = meta.feVersion;
       stack = meta.stack || STACK;
     } catch (e) { /* fall back to the built-in stack */ }
 
     let token;
     try {
-      token = await getToken(f, { store, stack });
+      token = await getToken(fetchFn, { store, stack, logger: log });
       bump('duck_token_reused');
     } catch (e) {
       lastErr = e;
       bump('duck_status_err');
-      console.warn('[duckai] status/token failed (attempt ' + (attempt + 1) + '): ' + (e && e.message ? e.message : e));
+      if (log && log.warn) log.warn('[duckai] status/token failed (attempt ' + (attempt + 1) + '): ' + (e && e.message ? e.message : e));
+      if (!allowRetry429 && ((e && e.status === 429) || /HTTP 429/.test(String((e && e.message) || e)))) break;
       await sleep(700 * (attempt + 1));
       continue;
+    }
+
+    if (signal && signal.aborted) {
+      const err = new Error('aborted');
+      err.name = 'AbortError';
+      throw err;
     }
 
     const headers = Object.assign({}, baseHeaders(), {
@@ -884,15 +1143,39 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
         method: 'POST', headers, body: JSON.stringify(body), signal,
       });
     } catch (e) {
-      lastErr = e; bump('duck_net_err'); resetToken(); continue;
+      if ((signal && signal.aborted) || (e && e.name === 'AbortError')) throw e;
+      lastErr = e;
+      bump('duck_net_err');
+      resetToken(fetchFn);
+      continue;
     }
 
     if (res.status === 418 || res.status === 429) {
       bump(res.status === 418 ? 'duck_418' : 'duck_429');
-      console.warn('[duckai] HTTP ' + res.status + ' on chat, refreshing token (attempt ' + (attempt + 1) + ')');
-      await clearStoredToken(store);
-      lastErr = new Error('HTTP ' + res.status + ' (rate/challenge), attempt ' + (attempt + 1));
+      const retryAfter = parseRetryAfter(res.headers.get('retry-after'));
+      lastErr = new Error(
+        'HTTP ' + res.status +
+        (res.status === 418 ? ' (challenge rejected)' : ' (rate limit / lockout)') +
+        (retryAfter != null ? ', retry after ' + retryAfter + 's' : '') +
+        ', attempt ' + (attempt + 1)
+      );
+      lastErr.status = res.status;
+      if (retryAfter != null) lastErr.retryAfter = retryAfter;
       try { await res.text(); } catch (e) {}
+
+      if (res.status === 429 && !allowRetry429) {
+        if (log && log.warn) {
+          log.warn('[duckai] HTTP 429 on chat â€” failing fast (attempt ' + (attempt + 1) + ')' +
+            (retryAfter != null ? ', retry-after ' + retryAfter + 's' : ''));
+        }
+        break;
+      }
+
+      if (log && log.warn) {
+        log.warn('[duckai] HTTP ' + res.status + ' on chat, refreshing token (attempt ' + (attempt + 1) + ')' +
+          (retryAfter != null ? ', retry-after ' + retryAfter + 's' : ''));
+      }
+      await clearStoredToken(store, fetchFn);
       await sleep(500 * (attempt + 1));
       continue;
     }
@@ -900,7 +1183,9 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
       let detail = '';
       try { detail = (await res.text()).slice(0, 300); } catch (e) {}
       bump('duck_http_' + res.status);
-      throw new Error('duck.ai chat HTTP ' + res.status + ': ' + detail);
+      const err = new Error('duck.ai chat HTTP ' + res.status + ': ' + detail);
+      err.status = res.status;
+      throw err;
     }
 
     bump('duck_chat_ok');
@@ -909,43 +1194,61 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
     let imgTitle = '';
     let imgPreview = null;
     let imgFinal = null;
-    for await (const chunk of res.body) {
-      buf += decodeChunk(chunk);
-      let idx;
-      while ((idx = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, idx).replace(/\r$/, '');
-        buf = buf.slice(idx + 1);
-        if (!line.startsWith('data: ')) continue;
-        const data = line.slice(6);
-        if (data === '[DONE]') continue;
-        let ev;
-        try { ev = JSON.parse(data); } catch (e) { continue; }
-        if (ev && typeof ev.message === 'string' && ev.message !== '') {
-          full += ev.message;
-          if (onDelta) { try { onDelta(ev.message, full); } catch (e) {} }
-        }
-        // GenerateImage tool progress (role 'ui-component', name 'generate-image').
-        // Final shape: data { status:'success', b64Image, width, height, format,
-        // generationDurationMs, moderationToken, imageModelDisplayName }.
-        if (ev && ev.name === 'generate-image' && ev.data && typeof ev.data === 'object') {
-          const d = ev.data;
-          if (d.type === 'image-title' && d.title) {
-            imgTitle = d.title;
-            if (onImageEvent) { try { onImageEvent({ type: 'title', title: d.title }); } catch (e) {} }
-          } else if (d.type === 'image-partial' && d.b64Image && !imgFinal) {
-            imgPreview = { b64: d.b64Image, width: d.width, height: d.height, format: d.format || 'jpeg' };
-            if (onImageEvent) { try { onImageEvent(Object.assign({ type: 'preview' }, imgPreview)); } catch (e) {} }
-          } else if (d.status === 'success' && d.b64Image) {
-            imgFinal = {
-              b64: d.b64Image, width: d.width, height: d.height,
-              format: d.format || 'jpeg', model: d.imageModelDisplayName || '',
-              ms: d.generationDurationMs || 0, title: imgTitle,
-            };
-            if (onImageEvent) { try { onImageEvent({ type: 'done', image: imgFinal }); } catch (e) {} }
-          }
+    const decoder = createChunkDecoder();
+
+    const processLine = (rawLine) => {
+      const line = rawLine.replace(/\r$/, '');
+      if (!line.startsWith('data:')) return;
+      const data = line.slice(5).trimStart();
+      if (!data || data === '[DONE]') return;
+      let ev;
+      try { ev = JSON.parse(data); } catch (e) { return; }
+      if (ev && (ev.action === 'error' || ev.error)) {
+        const errMsg = (typeof ev.error === 'string' ? ev.error : (ev.error && ev.error.message))
+          || ev.type || ev.message || JSON.stringify(ev).slice(0, 200);
+        const err = new Error('duck.ai stream error: ' + errMsg);
+        if (ev.status) err.status = ev.status;
+        if (ev.type) err.code = ev.type;
+        throw err;
+      }
+      if (ev && typeof ev.message === 'string' && ev.message !== '') {
+        full += ev.message;
+        if (onDelta) { try { onDelta(ev.message, full); } catch (e) {} }
+      }
+      // GenerateImage tool progress (role 'ui-component', name 'generate-image').
+      // Final shape: data { status:'success', b64Image, width, height, format,
+      // generationDurationMs, moderationToken, imageModelDisplayName }.
+      if (ev && ev.name === 'generate-image' && ev.data && typeof ev.data === 'object') {
+        const d = ev.data;
+        if (d.type === 'image-title' && d.title) {
+          imgTitle = d.title;
+          if (onImageEvent) { try { onImageEvent({ type: 'title', title: d.title }); } catch (e) {} }
+        } else if (d.type === 'image-partial' && d.b64Image && !imgFinal) {
+          imgPreview = { b64: d.b64Image, width: d.width, height: d.height, format: d.format || 'jpeg' };
+          if (onImageEvent) { try { onImageEvent(Object.assign({ type: 'preview' }, imgPreview)); } catch (e) {} }
+        } else if (d.status === 'success' && d.b64Image) {
+          imgFinal = {
+            b64: d.b64Image, width: d.width, height: d.height,
+            format: d.format || 'jpeg', model: d.imageModelDisplayName || '',
+            ms: d.generationDurationMs || 0, title: imgTitle,
+          };
+          if (onImageEvent) { try { onImageEvent({ type: 'done', image: imgFinal }); } catch (e) {} }
         }
       }
+    };
+
+    for await (const chunk of res.body) {
+      buf += decoder.push(chunk);
+      let idx;
+      while ((idx = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, idx);
+        buf = buf.slice(idx + 1);
+        processLine(line);
+      }
     }
+    buf += decoder.flush();
+    if (buf.trim()) processLine(buf);
+
     if (imgFinal) return { text: full, image: imgFinal };
     if (imgPreview) return { text: full, image: Object.assign({ partial: true, title: imgTitle, model: '' }, imgPreview) };
     if (image) return { text: full, image: null };
@@ -955,3 +1258,4 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
 }
 
 export { bytesToB64 as bytesToBase64, b64ToBytes };
+
