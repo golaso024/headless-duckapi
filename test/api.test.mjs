@@ -3,7 +3,7 @@
 import path from 'node:path';
 import assert from 'node:assert/strict';
 
-const { startApiServer, resolveModel } = await import('../api.js');
+const { startApiServer, resolveModel, resolveEffort, makeModelCache } = await import('../api.js');
 
 // --- fakes --------------------------------------------------------------
 
@@ -245,8 +245,12 @@ const BAD = 'http://127.0.0.1:' + badServer.address().port;
   r = await post({ messages: [{ role: 'user', content: 'hi' }], model: 'no-such-model' });
   assert.equal(r.status, 404);
   assert.equal((await r.json()).error.code, 'model_not_found');
-  r = await post({ messages: [{ role: 'user', content: 'hi' }], model: 'claude-haiku-4-5', reasoning_effort: 'medium' });
-  assert.equal(r.status, 400); // claude fake supports only none/low
+  chatCalls.length = 0;
+  r = await post({ messages: [{ role: 'user', content: 'hi' }], model: 'claude-haiku-4-5', reasoning_effort: 'high' });
+  assert.equal(r.status, 200); // loose mode clamps high -> low on ['none','low']
+  assert.equal(chatCalls[chatCalls.length - 1].effort, 'low');
+  r = await post({ messages: [{ role: 'user', content: 'hi' }], model: 'claude-haiku-4-5', reasoning_effort: 'banana' });
+  assert.equal(r.status, 400);
   r = await fetch(OPEN + '/nope');
   assert.equal(r.status, 404);
   console.log('  ✓ validation: bad json / empty messages / role / model 404 / bad effort / 404 route');
@@ -321,11 +325,13 @@ const BAD = 'http://127.0.0.1:' + badServer.address().port;
   const imgChunk = chunks.find((c) => c.choices?.[0]?.delta?.images);
   assert.ok(imgChunk, 'stream must emit images delta chunk');
   assert.ok(imgChunk.choices[0].delta.images[0].startsWith('data:image/jpeg;base64,'));
-  const stopChunk = chunks[chunks.length - 1];
-  assert.equal(stopChunk.choices[0].finish_reason, 'stop');
-  assert.ok(stopChunk.usage.prompt_tokens > 0);
-  assert.ok(stopChunk.usage.completion_tokens > 0, 'completion_tokens must be computed from result.text');
-  assert.equal(stopChunk.usage.total_tokens, stopChunk.usage.prompt_tokens + stopChunk.usage.completion_tokens);
+  const stopChunk = chunks.find((c) => c.choices?.[0]?.finish_reason === 'stop');
+  assert.ok(stopChunk, 'stop chunk present');
+  const usageChunk = chunks[chunks.length - 1];
+  assert.deepEqual(usageChunk.choices, []);
+  assert.ok(usageChunk.usage.prompt_tokens > 0);
+  assert.ok(usageChunk.usage.completion_tokens > 0, 'completion_tokens must be computed from result.text');
+  assert.equal(usageChunk.usage.total_tokens, usageChunk.usage.prompt_tokens + usageChunk.usage.completion_tokens);
   console.log('  ✓ stream + image:true + include_usage: emits images chunk and real usage totals');
 }
 
@@ -371,6 +377,121 @@ const BAD = 'http://127.0.0.1:' + badServer.address().port;
   assert.equal(abortedObserved, true, 'abort event listener must fire');
   slowServer.close();
   console.log('  ✓ stream disconnect: res.close aborts upstream AbortController');
+}
+
+// --- free:false filtering + live-aligned fallback + resolveEffort ---------
+
+{
+  const upstream = [
+    { id: 'gpt-5.6-terra', name: 'GPT-5.6 Terra', provider: 'openai', free: false, efforts: ['none', 'low'] },
+    { id: 'gpt-6-luna', name: 'GPT-6 Luna', provider: 'openai', free: true, efforts: ['none', 'low'] },
+  ];
+  const getM = makeModelCache({ listModels: async () => upstream });
+  const got = await getM();
+  assert.deepEqual(got.map((m) => m.id), ['gpt-6-luna']);
+
+  const down = makeModelCache({ listModels: async () => { throw new Error('offline'); } });
+  const fb = await down();
+  assert.ok(fb.some((m) => m.id === 'claude-haiku-5-5'), 'fallback must use live claude-haiku-5-5');
+  assert.equal(fb.some((m) => m.id === 'claude-haiku-4-5'), false);
+
+  const luna = { id: 'gpt-6-luna', efforts: ['none', 'low'] };
+  const oss = { id: 'tinfoil/gpt-oss-120b', efforts: ['low'] };
+  const mistral = { id: 'mistral-small-2603', efforts: [] };
+  assert.equal(resolveEffort('high', luna), 'low');
+  assert.equal(resolveEffort('minimal', luna), 'none');
+  assert.equal(resolveEffort('none', oss), 'low');
+  assert.equal(resolveEffort('high', mistral), 'none');
+  assert.equal(resolveEffort('high', luna, { strict: true }), null);
+  assert.equal(resolveEffort('invalid', luna), null);
+  console.log('  âœ“ free:false filtered, live fallback ids, simplified model.efforts clamping');
+}
+
+// --- STRICT_MODELS=1 -------------------------------------------------------
+
+{
+  chatCalls.length = 0;
+  const strictServer = await startApiServer({ port: 0, strictModels: true, chat: fakeChat, listModels: async () => MODELS });
+  const S = 'http://127.0.0.1:' + strictServer.address().port;
+  const postS = (b) => fetch(S + '/v1/chat/completions', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b),
+  });
+  assert.equal((await postS({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: 'hi' }] })).status, 404);
+  assert.equal((await postS({ model: 'gpt-5.6-terra', messages: [{ role: 'user', content: 'hi' }] })).status, 502);
+  assert.equal((await postS({ model: 'claude-haiku-4-5', reasoning_effort: 'high', messages: [{ role: 'user', content: 'hi' }] })).status, 400);
+  strictServer.close();
+  console.log('  âœ“ STRICT_MODELS: no aliases (404), no restricted swap (502), strict effort (400)');
+}
+
+// --- lazy SSE headers: 429 before delta -> real HTTP 429; after -> SSE ----
+
+{
+  const rlServer = await startApiServer({
+    port: 0,
+    listModels: async () => MODELS,
+    chat: async () => {
+      const e = new Error('HTTP 429 (rate limit / lockout), retry after 33s, attempt 1');
+      e.status = 429;
+      e.retryAfter = 33;
+      throw e;
+    },
+  });
+  const RL = 'http://127.0.0.1:' + rlServer.address().port;
+  for (const stream of [false, true]) {
+    const r = await fetch(RL + '/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-5.4-mini', messages: [{ role: 'user', content: 'hi' }], stream }),
+    });
+    assert.equal(r.status, 429);
+    assert.equal(r.headers.get('retry-after'), '33');
+    const j = await r.json();
+    assert.equal(j.error.type, 'rate_limit_error');
+    assert.equal(j.retry_after, 33);
+  }
+  rlServer.close();
+
+  const lateServer = await startApiServer({
+    port: 0,
+    listModels: async () => MODELS,
+    chat: async (p) => {
+      if (p.onDelta) p.onDelta('partial', 'partial');
+      throw new Error('HTTP 429 (rate limit / lockout), attempt 1');
+    },
+  });
+  const rLate = await fetch('http://127.0.0.1:' + lateServer.address().port + '/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'gpt-5.4-mini', messages: [{ role: 'user', content: 'hi' }], stream: true }),
+  });
+  assert.equal(rLate.status, 200);
+  const raw = await rLate.text();
+  assert.ok(raw.includes('"rate_limit_error"'));
+  assert.ok(raw.trim().endsWith('[DONE]'));
+  lateServer.close();
+  console.log('  âœ“ lazy SSE headers: pre-delta 429 -> HTTP 429 + retry_after; mid-stream -> SSE error');
+}
+
+// --- x-api-key + fractional rate limiter + /v1/models/:id + bad URI --------
+
+{
+  const mServer = await startApiServer({
+    port: 0,
+    apiKeys: 'k1,k2',
+    rateLimitRpm: 1,
+    chat: fakeChat,
+    listModels: async () => MODELS,
+  });
+  const M = 'http://127.0.0.1:' + mServer.address().port;
+  assert.equal((await fetch(M + '/v1/models', { headers: { 'x-api-key': 'k1' } })).status, 200);
+  const limited = await fetch(M + '/v1/models', { headers: { 'x-api-key': 'k1' } });
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get('retry-after')) >= 1);
+  assert.equal((await fetch(M + '/v1/models/gpt-5.4-mini', { headers: { authorization: 'Bearer k2' } })).status, 200);
+  assert.equal((await fetch(OPEN + '/v1/models/nope')).status, 404);
+  assert.equal((await fetch(OPEN + '/v1/%E0%A4%A')).status, 400);
+  mServer.close();
+  console.log('  âœ“ x-api-key, per-key rate limiter, GET /v1/models/:id, malformed URI -> 400');
 }
 
 authServer.close();

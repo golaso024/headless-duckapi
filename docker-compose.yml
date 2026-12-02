@@ -24,8 +24,11 @@ services:
     environment:
       PORT: 8080
       API_KEY: ${API_KEY:-}
+      DATA_DIR: /app/data
     ports:
       - "${API_PORT:-8081}:8080"
+    volumes:
+      - headless-duckapi-data:/app/data
 
 volumes:
   headless-duckapi-data:

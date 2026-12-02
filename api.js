@@ -1,15 +1,17 @@
 #!/usr/bin/env node
-// api.js — OpenAI-compatible HTTP API over the duck.ai protocol.
+// api.js â€” OpenAI-compatible HTTP API over the duck.ai protocol.
 //
-// A Telegram-free entrypoint: no BOT_TOKEN, no Bot API, no SQLite. The whole
-// duck.ai client (bot/lib/duckai.js) is standalone, so this file is just a
-// thin HTTP adapter on top of it. Challenge tokens / fe-metadata are cached
-// in process memory (pass store: null — nothing is persisted).
+// A Telegram-free entrypoint: no BOT_TOKEN, no Bot API. The whole duck.ai
+// client (bot/lib/duckai.js) is standalone, so this file is just a thin HTTP
+// adapter on top of it. Challenge tokens / fe-metadata are cached in process
+// memory by default, or persisted in SQLite (api-store.js -> DATA_DIR/duck-api.db)
+// when DATA_DIR or PERSIST_TOKENS=1 is configured.
 //
-//   GET  /                        — status (also used by the Docker healthcheck)
-//   GET  /health                  — same as /
-//   GET  /v1/models               — live model list from duck.ai (static fallback)
-//   POST /v1/chat/completions     — chat completion, stream and non-stream
+//   GET  /                        â€” status (also used by the Docker healthcheck)
+//   GET  /health                  â€” same as /
+//   GET  /v1/models               â€” live model list from duck.ai (static fallback)
+//   GET  /v1/models/:id           â€” single model info
+//   POST /v1/chat/completions     â€” chat completion, stream and non-stream
 //
 // OpenAI-compatible request/response. Extensions beyond the OpenAI schema:
 //   "reasoning_effort": "none" | "low" | "medium"   (duck.ai reasoning effort)
@@ -19,16 +21,21 @@
 // Vision works via standard OpenAI image_url parts (data: or http(s) URLs;
 // JPEG is re-encoded to PNG in pure JS, duck.ai rejects JPEG parts).
 //
-// Env:  PORT (default 8080), API_KEY (optional; when set, clients must send
-//       "Authorization: Bearer <API_KEY>"), DATA_DIR (unused, accepted for
-//       symmetry with app.js).
+// Env:  PORT (default 8080), API_KEY / API_KEYS (optional bearer / x-api-key),
+//       RATE_LIMIT_RPM (default 30 for keyed clients; 0 disables),
+//       PROXY_URL (http(s)/socks5 proxy for duck.ai traffic),
+//       STRICT_MODELS ("1" disables model aliasing, family fallback, and
+//         effort clamping â€” exact upstream ids & efforts only),
+//       DATA_DIR / PERSIST_TOKENS=1 (persist challenge tokens in duck-api.db).
 //
-// CLI:  node api.js            — run the API server
-//       node api.js models     — print the model list and exit
+// CLI:  node api.js            â€” run the API server
+//       node api.js models     â€” print the model list and exit
 
 import './env.js';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as duckai from './bot/lib/duckai.js';
@@ -40,26 +47,27 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Static fallback (same ids as bot/lib/settings.js MODEL_NAMES) for the rare
-// moments duck.ai itself is unreachable — /v1/models must stay predictable.
+// Static fallback aligned with live duck.ai models (for moments duck.ai is
+// unreachable â€” /v1/models must stay predictable).
 const FALLBACK_MODELS = [
-  { id: 'gpt-5.4-mini', name: 'GPT-5.4 mini', provider: 'openai', free: true, image: false, efforts: ['none', 'low', 'medium'] },
-  { id: 'gpt-6-luna', name: 'GPT-6 Luna', provider: 'openai', free: true, image: false, efforts: ['none', 'low', 'medium'] },
-  { id: 'claude-haiku-4-5', name: 'Claude Haiku 4.5', provider: 'anthropic', free: true, image: false, efforts: ['none', 'low', 'medium'] },
-  { id: 'mistral-small-2603', name: 'Mistral Small 2603', provider: 'mistral', free: true, image: false, efforts: ['none', 'low', 'medium'] },
-  { id: 'tinfoil/gpt-oss-120b', name: 'GPT-OSS 120B', provider: 'tinfoil', free: true, image: false, efforts: ['none', 'low', 'medium'] },
-  { id: 'tinfoil/gemma4-31b', name: 'Gemma 4 31B', provider: 'tinfoil', free: true, image: false, efforts: ['none', 'low', 'medium'] },
+  { id: 'gpt-5.4-mini', name: 'GPT-5.4 mini', provider: 'openai', free: true, image: true, efforts: ['none', 'low', 'medium'] },
+  { id: 'gpt-6-luna', name: 'GPT-6 Luna', provider: 'openai', free: true, image: true, efforts: ['none', 'low'] },
+  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', provider: 'anthropic', free: true, image: true, efforts: ['none', 'low'] },
+  { id: 'mistral-small-2603', name: 'Mistral Small 4', provider: 'mistral', free: true, image: false, efforts: [] },
+  { id: 'tinfoil/gpt-oss-120b', name: 'gpt-oss 120B', provider: 'tinfoil', free: true, image: false, efforts: ['low'] },
+  { id: 'tinfoil/gemma4-31b', name: 'Gemma 4 31B', provider: 'tinfoil', free: true, image: true, efforts: ['none', 'low'] },
 ];
 const MODELS_TTL_MS = 10 * 60 * 1000;
+const RESTRICTED_TTL_MS = 5 * 60 * 1000;
 
 // duck.ai's own model list leads with new flagships that are frequently
-// RESTRICTED for anonymous users (ERR_MODEL_RESTRICTED on chat, Oct 2026:
+// RESTRICTED for anonymous users (ERR_MODEL_RESTRICTED on chat:
 // gpt-5.6-terra, claude-sonnet-5-5) even though GET /duckchat/v1/models lists
-// them. So the default model and family-alias resolution prefer this order —
+// them. So the default model and family-alias resolution prefer this order â€”
 // models that actually answer on the free tier. Anything not listed keeps the
 // duck.ai order.
 const PREFERRED_MODELS = [
-  'gpt-5.4-mini', 'gpt-6-luna', 'claude-haiku-4-5', 'mistral-small-2603',
+  'gpt-5.4-mini', 'gpt-6-luna', 'claude-haiku-5-5', 'mistral-small-2603',
   'tinfoil/gemma4-31b', 'tinfoil/gpt-oss-120b',
   'gpt-5.6-terra', 'gpt-5.6-sol', 'claude-sonnet-5-5', 'claude-opus-5-5',
 ];
@@ -67,6 +75,8 @@ const prefRank = (id) => {
   const i = PREFERRED_MODELS.indexOf(String(id));
   return i === -1 ? 99 : i;
 };
+
+const usableModels = (models) => (models || []).filter((m) => m && m.free !== false);
 
 const MAX_BODY = 32 * 1024 * 1024; // image data URLs can be large
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
@@ -92,10 +102,18 @@ function estimateTokens(s) {
   return Math.ceil(String(s || '').length / 4);
 }
 
+function extractApiKey(req) {
+  const m = String(req.headers['authorization'] || '').match(/^Bearer\s+(.+)$/i);
+  if (m) return m[1].trim();
+  const xKey = req.headers['x-api-key'];
+  if (typeof xKey === 'string' && xKey.trim()) return xKey.trim();
+  return null;
+}
+
 function authOk(req, apiKeys) {
   if (!apiKeys.length) return true; // open server (no keys configured)
-  const m = String(req.headers['authorization'] || '').match(/^Bearer\s+(.+)$/i);
-  return !!m && apiKeys.includes(m[1].trim());
+  const k = extractApiKey(req);
+  return !!k && apiKeys.includes(k);
 }
 
 function cors(res) {
@@ -115,11 +133,24 @@ async function readBody(req, limit) {
   return Buffer.concat(chunks);
 }
 
+function modelPayload(m, created) {
+  return {
+    id: m.id,
+    object: 'model',
+    created,
+    owned_by: m.provider || 'duck.ai',
+    // extra metadata (ignored by OpenAI clients):
+    name: m.name || m.id,
+    supports_image: !!m.image,
+    reasoning_efforts: m.efforts || [],
+  };
+}
+
 // ---------------------------------------------------------------------------
-// models
+// models & reasoning effort
 // ---------------------------------------------------------------------------
 
-export function makeModelCache({ fetchFn, chat, listModels } = {}) {
+export function makeModelCache({ fetchFn, listModels } = {}) {
   const getM = listModels || ((...a) => duckai.getModels(...a));
   let cache = null;
   let ts = 0;
@@ -130,8 +161,9 @@ export function makeModelCache({ fetchFn, chat, listModels } = {}) {
     if (inflight) return inflight;
     inflight = (async () => {
       try {
-        const models = await getM(fetchFn);
-        if (models && models.length) { cache = models; ts = Date.now(); return models; }
+        const models = usableModels(await getM(fetchFn));
+        if (models.length) { cache = models; ts = Date.now(); return models; }
+        log('[api] no free models in upstream list, using static fallback');
       } catch (e) {
         log('[api] model list fetch failed, using static fallback:', (e && e.message) || e);
       }
@@ -143,26 +175,44 @@ export function makeModelCache({ fetchFn, chat, listModels } = {}) {
   };
 }
 
+function modelFamily(idOrQuery) {
+  const q = String(idOrQuery || '').toLowerCase();
+  if (/gpt|openai|o[134]-/.test(q)) return 'gpt';
+  if (/claude|anthropic/.test(q)) return 'claude';
+  if (/mistral/.test(q)) return 'mistral';
+  if (/gemma/.test(q)) return 'gemma';
+  if (/oss/.test(q)) return 'oss';
+  return null;
+}
+
+function isRestricted(restrictedUntil, id) {
+  if (!restrictedUntil) return false;
+  const until = restrictedUntil.get(id);
+  if (!until) return false;
+  if (Date.now() > until) { restrictedUntil.delete(id); return false; }
+  return true;
+}
+
 // Resolve a client-supplied model id to a live duck.ai model. Exact id wins,
-// then a substring match, then family aliases — so stale ids like
-// "gpt-4o-mini" (removed from duck.ai long ago) still resolve to a current
-// GPT instead of erroring out. Preferred (known-working) models win inside
-// their family; the default is the best preferred model, not duck.ai's list
-// head (which is often a restricted flagship).
-export function resolveModel(requested, models) {
+// then a substring match, then family aliases â€” so stale ids like
+// "gpt-4o-mini" still resolve to a current GPT instead of erroring out.
+// strict = true disables all aliasing (only exact case-insensitive match).
+export function resolveModel(requested, models, strict = false, restrictedUntil = null) {
   const q = String(requested || '').trim().toLowerCase();
   if (!models || !models.length) return null;
-  const byPref = (a, b) => prefRank(a.id) - prefRank(b.id);
+  const byPref = (a, b) => {
+    const ra = isRestricted(restrictedUntil, a.id) ? 1 : 0;
+    const rb = isRestricted(restrictedUntil, b.id) ? 1 : 0;
+    if (ra !== rb) return ra - rb;
+    return prefRank(a.id) - prefRank(b.id);
+  };
   if (!q) return models.slice().sort(byPref)[0];
-  let hit = models.find((m) => m.id.toLowerCase() === q);
-  if (hit) return hit;
-  hit = models.find((m) => m.id.toLowerCase().includes(q));
-  if (hit) return hit;
-  const family = /gpt|openai|o[134]-/.test(q) ? 'gpt'
-    : /claude|anthropic/.test(q) ? 'claude'
-    : /mistral/.test(q) ? 'mistral'
-    : /gemma/.test(q) ? 'gemma'
-    : /oss/.test(q) ? 'oss' : null;
+  const exact = models.find((m) => m.id.toLowerCase() === q);
+  if (exact) return exact;
+  if (strict) return null;
+  const sub = models.find((m) => m.id.toLowerCase().includes(q));
+  if (sub) return sub;
+  const family = modelFamily(q);
   if (family) {
     const candidates = models.filter((m) => m.id.toLowerCase().includes(family)).sort(byPref);
     if (candidates.length) return candidates[0];
@@ -171,42 +221,64 @@ export function resolveModel(requested, models) {
 }
 
 // Models do not all accept the same reasoning efforts: e.g.
-// tinfoil/gpt-oss-120b lists only "low", so the previous hard-coded default
-// "none" made duck.ai answer 400 ERR_BAD_REQUEST. When the client does not
-// ask for a specific effort, pick one the model advertises.
+// tinfoil/gpt-oss-120b lists only "low", mistral-small-2603 lists [].
 export function defaultEffort(model) {
   const efforts = (model && model.efforts) || [];
   return efforts.includes('none') ? 'none' : (efforts[0] || 'none');
 }
 
+// Clamp explicit client reasoning_effort directly onto model.efforts (in loose
+// mode), without inventing a custom ranking scale. Strict mode returns null so
+// unsupported values produce 400.
+export function resolveEffort(requested, model, { strict = false } = {}) {
+  const efforts = (model && model.efforts) || [];
+  const fallback = defaultEffort(model);
+  if (requested == null) return fallback;
+  const q = String(requested).trim().toLowerCase();
+  if (efforts.includes(q)) return q;
+  if (strict) return null;
+  if (!efforts.length) return fallback;
+  if (q === 'none' || q === 'minimal' || q === 'low') return efforts[0];
+  if (q === 'medium' || q === 'high' || q === 'xhigh' || q === 'max') return efforts[efforts.length - 1];
+  return null;
+}
+
 // Chat with automatic model fallback: when duck.ai rejects the resolved model
-// with ERR_MODEL_RESTRICTED / ERR_MODEL_UNAVAILABLE (its own list advertises
-// models the free tier can't use), retry the same family in preferred order.
-// Returns { result, modelUsed }; onModelChange(id) fires before each retry so
-// streaming handlers can correct the model they advertise.
-export async function chatWithFallback(params, model, models, chat, onModelChange) {
-  const family = /gpt/.test(model.id) ? 'gpt'
-    : /claude/.test(model.id) ? 'claude'
-    : /mistral/.test(model.id) ? 'mistral'
-    : /gemma/.test(model.id) ? 'gemma'
-    : /oss/.test(model.id) ? 'oss' : null;
+// with ERR_MODEL_RESTRICTED / ERR_MODEL_UNAVAILABLE, retry the same family in
+// preferred order (adjusting effort to the candidate's supported efforts).
+export async function chatWithFallback(params, model, models, chat, onModelChange, opts = {}) {
+  const restrictedUntil = opts.restrictedUntil || null;
+  const requestedEffort = opts.requestedEffort;
+  const family = modelFamily(model.id);
+  const byPref = (a, b) => {
+    const ra = isRestricted(restrictedUntil, a.id) ? 1 : 0;
+    const rb = isRestricted(restrictedUntil, b.id) ? 1 : 0;
+    if (ra !== rb) return ra - rb;
+    return prefRank(a.id) - prefRank(b.id);
+  };
   const candidates = family
-    ? models.filter((m) => m.id !== model.id && m.id.toLowerCase().includes(family))
-        .map((m) => m.id).sort((a, b) => prefRank(a) - prefRank(b))
+    ? models.filter((m) => m.id !== model.id && m.id.toLowerCase().includes(family)).sort(byPref)
     : [];
-  let current = model.id;
+
+  let currentModel = model;
+  let currentEffort = params.effort;
   for (let i = 0; ; i++) {
     try {
-      const result = await chat({ ...params, model: current });
-      return { result, modelUsed: current };
+      const result = await chat({ ...params, model: currentModel.id, effort: currentEffort });
+      return { result, modelUsed: currentModel.id };
     } catch (e) {
       const msg = String((e && e.message) || e);
       const restricted = /ERR_MODEL_RESTRICTED|ERR_MODEL_UNAVAILABLE/.test(msg);
+      if (restricted && restrictedUntil) {
+        restrictedUntil.set(currentModel.id, Date.now() + RESTRICTED_TTL_MS);
+      }
       if (restricted && i < candidates.length) {
-        log('[api] model ' + current + ' rejected by duck.ai (' + (msg.match(/ERR_MODEL_\w+/) || ['restricted'])[0] +
-          ') — retrying with ' + candidates[i]);
-        current = candidates[i];
-        if (onModelChange) { try { onModelChange(current); } catch (e2) {} }
+        const next = candidates[i];
+        log('[api] model ' + currentModel.id + ' rejected by duck.ai (' + (msg.match(/ERR_MODEL_\w+/) || ['restricted'])[0] +
+          ') â€” retrying with ' + next.id);
+        currentModel = next;
+        currentEffort = resolveEffort(requestedEffort, next, { strict: false }) || defaultEffort(next);
+        if (onModelChange) { try { onModelChange(next.id); } catch (e2) {} }
         continue;
       }
       throw e;
@@ -215,31 +287,102 @@ export async function chatWithFallback(params, model, models, chat, onModelChang
 }
 
 // ---------------------------------------------------------------------------
+// SSRF protection for external image_url fetching
+// ---------------------------------------------------------------------------
+
+function isPrivateIPv4(ip) {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+  return false;
+}
+
+function isPrivateIp(ip) {
+  const bare = String(ip || '').replace(/^\[|\]$/g, '').split('%')[0].toLowerCase();
+  const ver = net.isIP(bare);
+  if (ver === 4) return isPrivateIPv4(bare);
+  if (ver === 6) {
+    if (bare === '::' || bare === '::1') return true;
+    if (bare.startsWith('::ffff:')) return isPrivateIPv4(bare.slice(7));
+    if (/^f[cd][0-9a-f]{2}:/.test(bare)) return true; // ULA fc00::/7
+    if (/^fe[89ab][0-9a-f]:/.test(bare)) return true; // link-local fe80::/10
+    return false;
+  }
+  return false;
+}
+
+async function assertSafeImageUrl(rawUrl, { resolveDns = true } = {}) {
+  const u = new URL(rawUrl);
+  const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+    throw new Error('image_url host is not allowed');
+  }
+  if (net.isIP(host)) {
+    if (isPrivateIp(host)) throw new Error('image_url points to a private/loopback address');
+    return;
+  }
+  if (resolveDns) {
+    const addrs = await dns.lookup(host, { all: true }).catch(() => []);
+    for (const a of addrs) {
+      if (isPrivateIp(a.address)) throw new Error('image_url resolved to a private/loopback address');
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // vision: OpenAI content parts -> duck.ai parts ({type:'image'|'text', ...})
 // ---------------------------------------------------------------------------
 
-export async function imagePartFromUrl(url, fetchFn) {
+export async function imagePartFromUrl(url, fetchFn, { allowPrivate = false } = {}) {
   let mime = null;
   let dataUrl = null;
   if (/^data:/i.test(url)) {
-    const m = url.match(/^data:([^;,]+)[^,]*,/) || [];
+    const m = url.match(/^data:([^;,]+)((?:;[^,;]*)?),/i);
+    if (!m) throw new Error('invalid image data URL');
     mime = (m[1] || '').toLowerCase();
-    if (mime === 'image/png' || mime === 'image/webp') dataUrl = url;
-    else if (mime !== 'image/jpeg') throw new Error('unsupported image data URL: ' + (mime || 'unknown') + ' (use PNG/WebP/JPEG)');
-    else dataUrl = url; // jpeg — re-encoded below
+    if (mime === 'image/jpg') mime = 'image/jpeg';
+    if (!/base64/i.test(m[2] || '')) {
+      throw new Error('image data URL must be base64-encoded');
+    }
+    if (mime !== 'image/png' && mime !== 'image/webp' && mime !== 'image/jpeg') {
+      throw new Error('unsupported image data URL: ' + (mime || 'unknown') + ' (use PNG/WebP/JPEG)');
+    }
+    const b64 = url.slice(url.indexOf(',') + 1);
+    const estBytes = Math.floor((b64.length * 3) / 4);
+    if (estBytes > MAX_IMAGE_BYTES) throw new Error('image too large');
+    if (mime === 'image/jpeg') {
+      const buf = Buffer.from(b64, 'base64');
+      if (buf.length > MAX_IMAGE_BYTES) throw new Error('image too large');
+      dataUrl = jpegToPngDataUrl(buf, 1024);
+      mime = 'image/png';
+    } else {
+      dataUrl = 'data:' + mime + ';base64,' + b64;
+    }
   } else if (/^https?:\/\//i.test(url)) {
+    if (!allowPrivate) {
+      await assertSafeImageUrl(url, { resolveDns: !fetchFn });
+    }
     const f = fetchFn || fetch;
-    const r = await f(url, { headers: { 'user-agent': 'headless-duckapi/1.1' } });
+    const timeoutSig = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined;
+    const r = await f(url, { headers: { 'user-agent': 'headless-duckapi/1.4' }, signal: timeoutSig });
     if (!r.ok) throw new Error('failed to fetch image_url: HTTP ' + r.status);
+    const cl = Number(r.headers.get('content-length') || 0);
+    if (cl > MAX_IMAGE_BYTES) throw new Error('image too large');
     const buf = Buffer.from(await r.arrayBuffer());
     if (buf.length > MAX_IMAGE_BYTES) throw new Error('image too large');
-    mime = sniffImageMime(buf) || (String(r.headers.get('content-type') || '').split(';')[0].toLowerCase());
+    mime = sniffImageMime(buf) || (String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase());
+    if (mime === 'image/jpg') mime = 'image/jpeg';
     if (mime !== 'image/png' && mime !== 'image/webp' && mime !== 'image/jpeg') {
       throw new Error('unsupported image type: ' + mime + ' (use PNG/WebP/JPEG)');
     }
     if (mime === 'image/jpeg') {
       dataUrl = jpegToPngDataUrl(buf, 1024); // duck.ai rejects JPEG parts
-      mime = 'image/png'; // already re-encoded; do not run the data-URL JPEG pass again
+      mime = 'image/png';
     } else {
       dataUrl = 'data:' + mime + ';base64,' + buf.toString('base64');
     }
@@ -247,16 +390,12 @@ export async function imagePartFromUrl(url, fetchFn) {
     throw new Error('image_url.url must be a data: or http(s) URL');
   }
 
-  if (dataUrl && (mime === 'image/jpeg')) {
-    // data URLs carry their own base64; re-encode to PNG via the pure-JS decoder
-    const b64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
-    dataUrl = jpegToPngDataUrl(Buffer.from(b64, 'base64'), 1024);
-  }
   const finalMime = (dataUrl.match(/^data:([^;,]+)/) || [])[1] || 'image/png';
   return { type: 'image', image: dataUrl, mimeType: finalMime };
 }
 
-async function normalizeMessage(content, fetchFn) {
+async function normalizeMessage(content, fetchFn, role, opts) {
+  if (content == null && role === 'assistant') return '';
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) throw new Error('message content must be a string or an array of parts');
   const out = [];
@@ -265,11 +404,11 @@ async function normalizeMessage(content, fetchFn) {
     if (part.type === 'text' && typeof part.text === 'string') {
       out.push({ type: 'text', text: part.text });
     } else if (part.type === 'image_url' && part.image_url && typeof part.image_url.url === 'string') {
-      out.push(await imagePartFromUrl(part.image_url.url, fetchFn));
+      out.push(await imagePartFromUrl(part.image_url.url, fetchFn, opts));
     } else if (part.type === 'input_text' && typeof part.text === 'string') {
       out.push({ type: 'text', text: part.text });
     } else if (part.type === 'input_image' && part.image_url && typeof part.image_url === 'string') {
-      out.push(await imagePartFromUrl(part.image_url, fetchFn));
+      out.push(await imagePartFromUrl(part.image_url, fetchFn, opts));
     } else {
       throw new Error('unsupported content part type: ' + (part.type || JSON.stringify(part).slice(0, 40)));
     }
@@ -280,10 +419,7 @@ async function normalizeMessage(content, fetchFn) {
 
 // duck.ai's chat endpoint rejects role:"system" outright:
 //   HTTP 400 {"action":"error","status":400,"type":"ERR_BAD_REQUEST"}
-// Verified for every position, an empty system message and array content; the
-// upstream only accepts user/assistant turns. The OpenAI schema (and our own
-// README) allow system/developer, so fold those prompts into the first user
-// turn instead of forwarding them. Consecutive user turns are fine upstream.
+// Fold system/developer prompts into the first user turn.
 function foldSystemPrompts(msgs) {
   const prompts = [];
   const out = [];
@@ -307,7 +443,7 @@ function foldSystemPrompts(msgs) {
   return out;
 }
 
-async function normalizeMessages(messages, fetchFn) {
+async function normalizeMessages(messages, fetchFn, opts) {
   if (!Array.isArray(messages) || !messages.length) throw new Error('messages must be a non-empty array');
   const out = [];
   for (const m of messages) {
@@ -317,7 +453,7 @@ async function normalizeMessages(messages, fetchFn) {
     if (!['system', 'user', 'assistant'].includes(role)) {
       throw new Error('unsupported role: ' + String(role) + ' (system, user, assistant are supported)');
     }
-    out.push({ role, content: await normalizeMessage(m.content, fetchFn) });
+    out.push({ role, content: await normalizeMessage(m.content, fetchFn, role, opts) });
   }
   const folded = foldSystemPrompts(out);
   if (!folded.length) throw new Error('messages must contain at least one non-empty message');
@@ -333,21 +469,21 @@ async function handleModels(res, getModels) {
   const created = Math.floor(Date.now() / 1000);
   return sendJson(res, 200, {
     object: 'list',
-    data: models.map((m) => ({
-      id: m.id,
-      object: 'model',
-      created,
-      owned_by: m.provider || 'duck.ai',
-      // extra metadata (ignored by OpenAI clients):
-      name: m.name || m.id,
-      supports_image: !!m.image,
-      reasoning_efforts: m.efforts || [],
-    })),
+    data: models.map((m) => modelPayload(m, created)),
   });
 }
 
+async function handleModelById(res, modelId, getModels) {
+  const models = await getModels();
+  const hit = models.find((m) => m.id.toLowerCase() === String(modelId || '').toLowerCase());
+  if (!hit) {
+    return sendError(res, 404, 'model not found: ' + String(modelId), 'invalid_request_error', 'model_not_found');
+  }
+  return sendJson(res, 200, modelPayload(hit, Math.floor(Date.now() / 1000)));
+}
+
 async function handleChatCompletions(req, res, ctx) {
-  const { getModels, chat, fetchFn, meta } = ctx;
+  const { getModels, chat, fetchFn, meta, strict, restrictedUntil, allowPrivateImageUrls } = ctx;
   const status = (s) => { if (meta) meta.status = s; return s; };
   let body;
   try {
@@ -355,32 +491,35 @@ async function handleChatCompletions(req, res, ctx) {
   } catch (e) {
     return sendError(res, status(400), 'invalid JSON body: ' + (e && e.message ? e.message : e));
   }
-  if (!body || typeof body !== 'object') return sendError(res, status(400), 'request body must be a JSON object');
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return sendError(res, status(400), 'request body must be a JSON object');
+  }
 
   let messages;
   try {
-    messages = await normalizeMessages(body.messages, fetchFn);
+    messages = await normalizeMessages(body.messages, fetchFn, { allowPrivate: !!allowPrivateImageUrls });
   } catch (e) {
     return sendError(res, status(400), (e && e.message) || 'invalid messages');
   }
 
   const models = await getModels();
-  const model = resolveModel(body.model, models);
+  const model = resolveModel(body.model, models, strict, restrictedUntil);
   if (!model) {
     return sendError(res, status(404), 'model not found: ' + String(body.model) +
       '. Available: ' + models.map((m) => m.id).join(', '), 'invalid_request_error', 'model_not_found');
   }
 
   const explicitEffort = body.reasoning_effort != null;
-  const effort = explicitEffort ? String(body.reasoning_effort) : defaultEffort(model);
-  if (explicitEffort && !(model.efforts || []).includes(effort)) {
-    return sendError(res, status(400), 'model ' + model.id + ' does not support reasoning_effort "' + effort +
+  const requestedEffort = explicitEffort ? String(body.reasoning_effort) : undefined;
+  const effort = resolveEffort(requestedEffort, model, { strict });
+  if (effort === null) {
+    return sendError(res, status(400), 'model ' + model.id + ' does not support reasoning_effort "' + requestedEffort +
       '" (supported: ' + (model.efforts || []).join(', ') + ')');
   }
+  if (explicitEffort && effort !== requestedEffort) {
+    log('[api] reasoning_effort "' + requestedEffort + '" unsupported by ' + model.id + ', using "' + effort + '"');
+  }
   const wantImage = body.image === true;
-  // no capability gate here: GenerateImage is a duck.ai tool, not a model flag
-  // (m.image = supportsImageUpload, i.e. vision INPUT). duck.ai itself rejects
-  // models that can't generate — that surfaces as a 502 with its message.
 
   const params = {
     model: model.id,
@@ -390,7 +529,7 @@ async function handleChatCompletions(req, res, ctx) {
     image: wantImage,
     fetchFn,
     store: ctx.store || null,
-    signal: undefined, // set below for stream mode; non-stream ends naturally
+    signal: undefined,
   };
 
   const stream = body.stream === true;
@@ -399,7 +538,9 @@ async function handleChatCompletions(req, res, ctx) {
 
   if (!stream) {
     try {
-      const { result: out, modelUsed } = await chatWithFallback(params, model, models, chat);
+      const { result: out, modelUsed } = strict
+        ? { result: await chat(params), modelUsed: model.id }
+        : await chatWithFallback(params, model, models, chat, undefined, { restrictedUntil, requestedEffort });
       const text = (out && typeof out === 'object') ? (out.text || '') : String(out || '');
       const img = (out && typeof out === 'object' && out.image) ? out.image : null;
       const message = { role: 'assistant', content: text };
@@ -427,17 +568,30 @@ async function handleChatCompletions(req, res, ctx) {
   }
 
   // --- streaming (SSE, OpenAI chunk format) ---
+  // Headers are held back until the first delta/chunk so pre-stream failures
+  // (e.g. HTTP 429 rate limits) return a genuine HTTP status code instead of
+  // a 200 OK empty stream.
   const controller = new AbortController();
   params.signal = controller.signal;
 
-  res.writeHead(status(200), {
+  const sseHeaders = {
     'content-type': 'text/event-stream; charset=utf-8',
     'cache-control': 'no-cache',
     connection: 'keep-alive',
     'x-accel-buffering': 'no',
-  });
-  const send = (obj) => res.write('data: ' + JSON.stringify(obj) + '\n\n');
-  let usedModelId = model.id; // corrected by the fallback before any content streams
+  };
+  let headersSent = false;
+  const sendHead = () => {
+    if (!headersSent) {
+      headersSent = true;
+      res.writeHead(status(200), sseHeaders);
+    }
+  };
+  const send = (obj) => {
+    sendHead();
+    return res.write('data: ' + JSON.stringify(obj) + '\n\n');
+  };
+  let usedModelId = model.id; // corrected by fallback before any content streams
   const chunk = (delta, finish) => ({
     id, object: 'chat.completion.chunk', created, model: usedModelId, system_fingerprint: 'duckai',
     choices: [{ index: 0, delta, finish_reason: finish || null }],
@@ -451,51 +605,70 @@ async function handleChatCompletions(req, res, ctx) {
     }
   });
 
-  // The role chunk is sent lazily (first delta or finish), so a model fallback
-  // that happens before duck.ai accepts the request never leaks a stale model.
   let roleSent = false;
   const sendRole = () => {
     if (!roleSent) { roleSent = true; send(chunk({ role: 'assistant', content: '' })); }
   };
 
   try {
-    const { result: out } = await chatWithFallback({
-      ...params,
-      onDelta: (d) => { if (!closed) { sendRole(); send(chunk({ content: d })); } },
-    }, model, models, chat, (mid) => { usedModelId = mid; });
+    let streamedDelta = false;
+    const onDelta = (d) => {
+      if (!closed) {
+        streamedDelta = true;
+        sendRole();
+        send(chunk({ content: d }));
+      }
+    };
+    const { result: out } = strict
+      ? { result: await chat({ ...params, onDelta }) }
+      : await chatWithFallback(
+          { ...params, onDelta },
+          model,
+          models,
+          chat,
+          (mid) => { if (!streamedDelta) usedModelId = mid; },
+          { restrictedUntil, requestedEffort }
+        );
     if (closed) return;
     sendRole();
     const img = (out && typeof out === 'object' && out.image && out.image.b64) ? out.image : null;
     if (img) {
-      send(chunk({ images: ['data:image/' + (img.format || 'jpeg') + ';base64,' + img.b64] })); // extension
+      send(chunk({ images: ['data:image/' + (img.format || 'jpeg') + ';base64,' + img.b64] }));
     }
     const text = (out && typeof out === 'object') ? (out.text || '') : String(out || '');
+    send(chunk({}, 'stop'));
     if (body.stream_options && body.stream_options.include_usage) {
       const promptTokens = estimateTokens(JSON.stringify(messages));
       const completionTokens = estimateTokens(text);
       send({
-        ...chunk({}, 'stop'),
+        id,
+        object: 'chat.completion.chunk',
+        created,
+        model: usedModelId,
+        system_fingerprint: 'duckai',
+        choices: [],
         usage: {
           prompt_tokens: promptTokens,
           completion_tokens: completionTokens,
           total_tokens: promptTokens + completionTokens,
         },
       });
-    } else {
-      send(chunk({}, 'stop'));
     }
     res.write('data: [DONE]\n\n');
     res.end();
   } catch (e) {
     if (closed || (e && (e.name === 'AbortError' || /aborted/i.test(String(e && e.message))))) {
-      try { res.end(); } catch (e2) {}
+      try { if (headersSent) res.end(); } catch (e2) {}
       return;
     }
-    // headers are already sent — report the error as a final chunk + [DONE]
+    if (!headersSent) {
+      return upstreamError(res, e, status);
+    }
+    // headers already sent â€” report the error as a final chunk + [DONE]
     try {
       const msg = (e && e.message) || String(e);
-      const type = /HTTP 418|HTTP 429/.test(msg) ? 'rate_limit_error'
-        : /HTTP 400/.test(msg) ? 'invalid_request_error' : 'api_error';
+      const type = /HTTP 418|HTTP 429/.test(msg) || (e && (e.status === 418 || e.status === 429)) ? 'rate_limit_error'
+        : /HTTP 400/.test(msg) || (e && e.status === 400) ? 'invalid_request_error' : 'api_error';
       send({ error: { message: msg, type, code: null } });
       res.write('data: [DONE]\n\n');
       res.end();
@@ -506,14 +679,19 @@ async function handleChatCompletions(req, res, ctx) {
 function upstreamError(res, e, status) {
   const st = (s) => (typeof status === 'function' ? status(s) : s);
   const msg = (e && e.message) || String(e);
-  if (/HTTP 418|HTTP 429/.test(msg)) {
-    return sendError(res, st(429), 'duck.ai is rate-limiting this IP (' + msg + '). Wait a moment and retry.', 'rate_limit_error');
+  if ((e && (e.status === 418 || e.status === 429)) || /HTTP 418|HTTP 429/.test(msg)) {
+    const retryAfter = e && e.retryAfter != null ? e.retryAfter : null;
+    if (retryAfter != null) res.setHeader('retry-after', String(retryAfter));
+    return sendJson(res, st(429), {
+      error: {
+        message: 'duck.ai is rate-limiting this IP (' + msg + '). Wait a moment and retry.',
+        type: 'rate_limit_error',
+        code: null,
+      },
+      ...(retryAfter != null ? { retry_after: retryAfter } : {}),
+    });
   }
-  // duck.ai 400 = the request shape is wrong (unsupported role/effort/model
-  // combination), not a transient gateway failure. Surface it as 400 so OpenAI
-  // clients don't retry a request that can never succeed — retry storms are
-  // exactly what pushes a shared IP into duck.ai's 429 window.
-  if (/HTTP 400/.test(msg)) {
+  if ((e && e.status === 400) || /HTTP 400/.test(msg)) {
     return sendError(res, st(400), 'duck.ai rejected the request: ' + msg, 'invalid_request_error');
   }
   if (/HTTP \d{3}/.test(msg)) {
@@ -528,34 +706,45 @@ function upstreamError(res, e, status) {
 
 export function startApiServer(opts = {}) {
   const apiKey = opts.apiKey !== undefined ? opts.apiKey : (process.env.API_KEY || '');
-  // Multi-key: API_KEYS=k1,k2 (each key gets its own rate-limit bucket);
-  // single API_KEY keeps working as a one-element list.
   const apiKeys = String(opts.apiKeys !== undefined ? opts.apiKeys : (process.env.API_KEYS || apiKey || ''))
     .split(',').map((s) => s.trim()).filter(Boolean);
-  // Per-key token bucket, requests per minute. RATE_LIMIT_RPM=0 disables.
-  // Only applies to authenticated keys: an open server is not limited.
-  const rpm = parseInt(process.env.RATE_LIMIT_RPM || '30', 10);
-  const buckets = new Map(); // key → { tokens, last }
+  const rpmRaw = opts.rateLimitRpm !== undefined ? opts.rateLimitRpm : (process.env.RATE_LIMIT_RPM || '30');
+  const rpm = parseInt(String(rpmRaw), 10);
+  const buckets = new Map(); // key -> { tokens, last }
   const limiter = (key) => {
     if (!rpm || rpm <= 0 || !apiKeys.length || !key) return 0; // 0s = allowed
     const now = Date.now();
     const b = buckets.get(key) || { tokens: rpm, last: now };
-    b.tokens = Math.min(rpm, b.tokens + Math.floor(((now - b.last) / 60000) * rpm));
-    if (b.tokens <= 0) { buckets.set(key, b); return Math.max(1, Math.ceil(60 / rpm)); }
-    b.tokens -= 1;
+    b.tokens = Math.min(rpm, b.tokens + ((now - b.last) / 60000) * rpm);
     b.last = now;
+    if (b.tokens < 1) {
+      buckets.set(key, b);
+      return Math.max(1, Math.ceil(((1 - b.tokens) / rpm) * 60));
+    }
+    b.tokens -= 1;
     buckets.set(key, b);
     return 0;
   };
   const fetchFn = opts.fetchFn;
   const store = opts.store !== undefined ? opts.store : null;
+  const strict = opts.strictModels !== undefined
+    ? !!opts.strictModels
+    : /^(1|true|yes)$/i.test(String(process.env.STRICT_MODELS || '').trim());
+  const allowPrivateImageUrls = opts.allowPrivateImageUrls !== undefined ? !!opts.allowPrivateImageUrls : false;
   const chat = opts.chat || ((p) => duckai.chat(p));
   const getModels = makeModelCache({ fetchFn, listModels: opts.listModels });
+  const restrictedUntil = new Map();
   const startedAt = Date.now();
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
-    const pathname = decodeURIComponent(url.pathname);
+    let pathname;
+    try {
+      pathname = decodeURIComponent(url.pathname);
+    } catch (e) {
+      cors(res);
+      return sendError(res, 400, 'malformed request path');
+    }
     const t0 = Date.now();
 
     cors(res);
@@ -567,14 +756,14 @@ export function startApiServer(opts = {}) {
     try {
       if (!authOk(req, apiKeys)) {
         done(401);
-        return sendError(res, 401, 'invalid API key (set Authorization: Bearer <API_KEY>, or unset API_KEY on the server)', 'authentication_error');
+        return sendError(res, 401, 'invalid API key (set Authorization: Bearer <API_KEY> or x-api-key, or unset API_KEY on the server)', 'authentication_error');
       }
-      const bearer = (String(req.headers['authorization'] || '').match(/^Bearer\s+(.+)$/i) || [])[1];
-      const retryAfter = limiter(bearer ? bearer.trim() : null);
+      const keyUsed = extractApiKey(req);
+      const retryAfter = limiter(keyUsed);
       if (retryAfter > 0) {
         done(429);
         res.setHeader('retry-after', String(retryAfter));
-        return sendError(res, 429, 'rate limit exceeded for this key — retry in ' + retryAfter + 's', 'rate_limit_error');
+        return sendError(res, 429, 'rate limit exceeded for this key â€” retry in ' + retryAfter + 's', 'rate_limit_error');
       }
 
       if (pathname === '/' || pathname === '/health') {
@@ -586,6 +775,8 @@ export function startApiServer(opts = {}) {
           uptime_s: Math.floor((Date.now() - startedAt) / 1000),
           endpoints: ['/v1/models', '/v1/chat/completions'],
           auth: apiKeys.length ? 'bearer' : 'open',
+          persistence: store ? 'sqlite' : 'memory',
+          strict_models: strict,
         });
       }
 
@@ -594,9 +785,17 @@ export function startApiServer(opts = {}) {
         return;
       }
 
+      if (pathname.startsWith('/v1/models/') && (req.method === 'GET' || req.method === 'HEAD')) {
+        const modelId = pathname.slice('/v1/models/'.length);
+        try { await handleModelById(res, modelId, getModels); done(res.statusCode || 200); } catch (e) { done(500); sendError(res, 500, (e && e.message) || String(e), 'api_error'); }
+        return;
+      }
+
       if (pathname === '/v1/chat/completions' && req.method === 'POST') {
         const meta = {};
-        await handleChatCompletions(req, res, { getModels, chat, fetchFn, store, meta });
+        await handleChatCompletions(req, res, {
+          getModels, chat, fetchFn, store, meta, strict, restrictedUntil, allowPrivateImageUrls,
+        });
         done(meta.status || 200);
         return;
       }
@@ -625,29 +824,47 @@ async function main() {
   const cmd = (process.argv[2] || '').toLowerCase();
 
   if (cmd === 'models') {
-    const models = await duckai.getModels().catch(() => FALLBACK_MODELS);
-    for (const m of models) log((m.free ? '✓' : ' '), m.id, '—', m.name || '', m.image ? '[image]' : '');
+    const models = usableModels(await duckai.getModels().catch(() => FALLBACK_MODELS));
+    for (const m of models) log((m.free ? 'âœ“' : ' '), m.id, 'â€”', m.name || '', m.image ? '[image]' : '');
     return;
   }
 
   if (cmd && cmd !== 'run') throw new Error('unknown command: ' + cmd + ' (use: node api.js [models|run])');
 
   const port = parseInt(process.env.PORT || '8080', 10) || 8080;
-  // PROXY_URL: route ALL duck.ai traffic through a forward proxy
-  // (http://, https:// or socks5:// for Cloudflare WARP: warp-cli proxy
-  // start → socks5://127.0.0.1:40000). Fail-closed: no direct fallback.
   let fetchFn;
   if (process.env.PROXY_URL) {
     fetchFn = await makeProxiedFetch(process.env.PROXY_URL);
     log('[api] duck.ai traffic via proxy: ' + redactProxyUrl(process.env.PROXY_URL));
   }
-  await startApiServer({ port, fetchFn });
-  log('duck.ai OpenAI-compatible API listening on http://0.0.0.0:' + port +
-    (process.env.API_KEY ? ' (API_KEY: required)' : ' (API_KEY: not set — open to anyone with network access)'));
-  log('POST /v1/chat/completions · GET /v1/models · GET /health — Ctrl+C to stop');
 
-  process.on('SIGINT', () => process.exit(0));
-  process.on('SIGTERM', () => process.exit(0));
+  let store = null;
+  const persistFlag = /^(1|true|yes)$/i.test(String(process.env.PERSIST_TOKENS || '').trim());
+  const hasDataDir = Boolean(String(process.env.DATA_DIR || '').trim());
+  if (persistFlag || hasDataDir) {
+    try {
+      const { openApiStore } = await import('./api-store.js');
+      store = await openApiStore(process.env.DATA_DIR);
+      log('[api] token store: ' + store.file + ' (duck-api.db)');
+    } catch (e) {
+      log('[api] token store unavailable, using in-memory cache:', (e && e.message) || e);
+      if (persistFlag) throw e;
+    }
+  }
+
+  const server = await startApiServer({ port, fetchFn, store });
+  const hasAuth = Boolean(String(process.env.API_KEYS || process.env.API_KEY || '').trim());
+  log('duck.ai OpenAI-compatible API listening on http://0.0.0.0:' + port +
+    (hasAuth ? ' (API_KEY: required)' : ' (API_KEY: not set â€” open to anyone with network access)'));
+  log('POST /v1/chat/completions Â· GET /v1/models Â· GET /health â€” Ctrl+C to stop');
+
+  const shutdown = () => {
+    try { server.close(); } catch (e) {}
+    try { if (store && store.close) store.close(); } catch (e) {}
+    process.exit(0);
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
   // keep the event loop alive
   await sleep(2147483647);
 }
@@ -659,3 +876,4 @@ if (isMain) {
     process.exit(1);
   });
 }
+

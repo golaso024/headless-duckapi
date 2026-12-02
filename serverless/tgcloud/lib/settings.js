@@ -15,9 +15,9 @@ export const EFFORT_LABELS = { none: 'Выкл', low: 'Низкий', medium: '�
 export const MODEL_NAMES = {
   'gpt-5.4-mini': 'GPT-5.4 mini',
   'gpt-6-luna': 'GPT-6 Luna',
-  'claude-haiku-4-5': 'Claude Haiku 4.5',
-  'mistral-small-2603': 'Mistral Small 2603',
-  'tinfoil/gpt-oss-120b': 'GPT-OSS 120B',
+  'claude-haiku-5-5': 'Claude Haiku 5.5',
+  'mistral-small-2603': 'Mistral Small 4',
+  'tinfoil/gpt-oss-120b': 'gpt-oss 120B',
   'tinfoil/gemma4-31b': 'Gemma 4 31B',
 };
 export const FALLBACK_MODELS = Object.keys(MODEL_NAMES).map((id) => ({
