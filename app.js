@@ -145,11 +145,9 @@ export function dispatch(update) {
   chains.set(key, next.finally(() => { if (chains.get(key) === next) chains.delete(key); }));
 }
 
-async function pollLoop() {
+export async function pollLoop(api, { signal, onUpdate = dispatch } = {}) {
   let offset = 0;
-  let running = true;
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  let running = !(signal && signal.aborted);
   let shuttingDown = false;
   function shutdown(sig) {
     if (shuttingDown) return;
@@ -157,6 +155,12 @@ async function pollLoop() {
     log('received', sig, '— shutting down…');
     running = false;
     setTimeout(() => process.exit(0), 1500).unref();
+  }
+  if (!signal) {
+    process.on('SIGINT', shutdown);
+    process.on('SIGTERM', shutdown);
+  } else {
+    signal.addEventListener('abort', () => { running = false; }, { once: true });
   }
 
   log('long polling started');
@@ -183,7 +187,7 @@ async function pollLoop() {
     if (!running) break;
     for (const u of updates || []) {
       offset = u.update_id + 1;
-      dispatch(u);
+      onUpdate(u);
     }
   }
 }
@@ -324,7 +328,7 @@ export async function main() {
     callback_query: callbackQuery.default,
     my_chat_member: myChatMember.default,
   };
-  await pollLoop();
+  await pollLoop(api);
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;

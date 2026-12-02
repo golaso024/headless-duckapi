@@ -298,6 +298,81 @@ const BAD = 'http://127.0.0.1:' + badServer.address().port;
   console.log('  ✓ upstream 400 → 400 invalid_request_error (no retry storm)');
 }
 
+// --- streaming + image:true + stream_options.include_usage ------------------
+
+{
+  chatCalls.length = 0;
+  const r = await fetch(OPEN + '/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: 'gpt-5.4-mini',
+      messages: [{ role: 'user', content: 'draw a duck' }],
+      stream: true,
+      image: true,
+      stream_options: { include_usage: true },
+    }),
+  });
+  assert.equal(r.status, 200);
+  const raw = await r.text();
+  const lines = raw.split('\n').filter((l) => l.startsWith('data: ')).map((l) => l.slice(6));
+  assert.equal(lines[lines.length - 1], '[DONE]');
+  const chunks = lines.slice(0, -1).map((l) => JSON.parse(l));
+  const imgChunk = chunks.find((c) => c.choices?.[0]?.delta?.images);
+  assert.ok(imgChunk, 'stream must emit images delta chunk');
+  assert.ok(imgChunk.choices[0].delta.images[0].startsWith('data:image/jpeg;base64,'));
+  const stopChunk = chunks[chunks.length - 1];
+  assert.equal(stopChunk.choices[0].finish_reason, 'stop');
+  assert.ok(stopChunk.usage.prompt_tokens > 0);
+  assert.ok(stopChunk.usage.completion_tokens > 0, 'completion_tokens must be computed from result.text');
+  assert.equal(stopChunk.usage.total_tokens, stopChunk.usage.prompt_tokens + stopChunk.usage.completion_tokens);
+  console.log('  ✓ stream + image:true + include_usage: emits images chunk and real usage totals');
+}
+
+// --- streaming client disconnect aborts upstream signal ---------------------
+
+{
+  let seenSignal = null;
+  let abortedObserved = false;
+  const slowServer = await startApiServer({
+    port: 0,
+    listModels: async () => MODELS,
+    chat: async (p) => {
+      seenSignal = p.signal;
+      if (p.onDelta) p.onDelta('part1', 'part1');
+      await new Promise((resolve) => {
+        const t = setTimeout(resolve, 2000);
+        if (p.signal) {
+          p.signal.addEventListener('abort', () => {
+            abortedObserved = true;
+            clearTimeout(t);
+            resolve();
+          }, { once: true });
+        }
+      });
+      return 'part1';
+    },
+  });
+  const SLOW = 'http://127.0.0.1:' + slowServer.address().port;
+  const ac = new AbortController();
+  const res = await fetch(SLOW + '/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'gpt-5.4-mini', messages: [{ role: 'user', content: 'hi' }], stream: true }),
+    signal: ac.signal,
+  });
+  const reader = res.body.getReader();
+  await reader.read(); // first SSE chunk arrives after req body is fully read
+  ac.abort();
+  await reader.cancel().catch(() => {});
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(seenSignal, 'chat must receive an AbortSignal');
+  assert.equal(seenSignal.aborted, true, 'client disconnect must abort upstream signal');
+  assert.equal(abortedObserved, true, 'abort event listener must fire');
+  slowServer.close();
+  console.log('  ✓ stream disconnect: res.close aborts upstream AbortController');
+}
+
 authServer.close();
 openServer.close();
 badServer.close();

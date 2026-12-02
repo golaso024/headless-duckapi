@@ -16,7 +16,7 @@ const FAKE_TOKEN = '123456789:TESTTOKEN_abcdefghijklmnopqrst';
 writeFileSync(path.join(tmp, 'web', 'index.html'), '<!doctype html><title>ok</title>');
 copyFileSync(new URL('../web/avatar.jpg', import.meta.url), path.join(tmp, 'web', 'avatar.jpg'));
 
-const { verifyInitData, startHttpServer } = await import('../app.js');
+const { verifyInitData, startHttpServer, pollLoop } = await import('../app.js');
 
 // --- initData verification (canonical Telegram algorithm) ---
 function sign(paramsObj) {
@@ -92,6 +92,46 @@ const env = await api401.json();
 assert.equal(env.ok, false);
 assert.equal(env.error_type, 'unauthorized');
 console.log('  ✓ /api/settings without auth -> {ok:false} envelope');
+
+// --- pollLoop uses passed api and dispatches updates -----------------------
+{
+  const ac = new AbortController();
+  const got = [];
+  let calls = 0;
+  const fakeApi = {
+    async getUpdates({ offset }) {
+      calls++;
+      if (calls === 1) {
+        assert.equal(offset, 0);
+        return [{ update_id: 10, message: { chat: { id: 1 }, text: 'hi' } }];
+      }
+      assert.equal(offset, 11);
+      ac.abort();
+      return [];
+    },
+  };
+  await pollLoop(fakeApi, { signal: ac.signal, onUpdate: (u) => got.push(u) });
+  assert.equal(calls, 2);
+  assert.equal(got.length, 1);
+  assert.equal(got[0].update_id, 10);
+  console.log('  ✓ pollLoop: calls api.getUpdates without ReferenceError and advances offset');
+}
+
+// --- HELP HTML in bot & serverless handlers has no unescaped tags ----------
+{
+  const { readFileSync } = await import('node:fs');
+  const allowed = new Set(['b', '/b', 'i', '/i', 'code', '/code', 'pre', '/pre', 'a', '/a', 's', '/s', 'u', '/u']);
+  for (const rel of ['../bot/handlers/message.js', '../serverless/tgcloud/handlers/message.js']) {
+    const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    const m = src.match(/const HELP = \[[\s\S]*?\]\.join\('\\n'\);/);
+    assert.ok(m, 'HELP constant found in ' + rel);
+    const tags = [...m[0].matchAll(/<([^>]+)>/g)].map((x) => x[1].split(/\s+/)[0].toLowerCase());
+    for (const tag of tags) {
+      assert.ok(allowed.has(tag), 'unexpected unescaped HTML tag <' + tag + '> in ' + rel);
+    }
+  }
+  console.log('  ✓ HELP HTML: all placeholder <...> tokens properly escaped');
+}
 
 server.close();
 rmSync(tmp, { recursive: true, force: true });

@@ -218,7 +218,7 @@ export async function chatWithFallback(params, model, models, chat, onModelChang
 // vision: OpenAI content parts -> duck.ai parts ({type:'image'|'text', ...})
 // ---------------------------------------------------------------------------
 
-async function imagePartFromUrl(url, fetchFn) {
+export async function imagePartFromUrl(url, fetchFn) {
   let mime = null;
   let dataUrl = null;
   if (/^data:/i.test(url)) {
@@ -239,6 +239,7 @@ async function imagePartFromUrl(url, fetchFn) {
     }
     if (mime === 'image/jpeg') {
       dataUrl = jpegToPngDataUrl(buf, 1024); // duck.ai rejects JPEG parts
+      mime = 'image/png'; // already re-encoded; do not run the data-URL JPEG pass again
     } else {
       dataUrl = 'data:' + mime + ';base64,' + buf.toString('base64');
     }
@@ -443,7 +444,12 @@ async function handleChatCompletions(req, res, ctx) {
   });
 
   let closed = false;
-  req.on('close', () => { closed = true; try { controller.abort(); } catch (e) {} });
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      closed = true;
+      try { controller.abort(); } catch (e) {}
+    }
+  });
 
   // The role chunk is sent lazily (first delta or finish), so a model fallback
   // that happens before duck.ai accepts the request never leaks a stale model.
@@ -453,7 +459,7 @@ async function handleChatCompletions(req, res, ctx) {
   };
 
   try {
-    const out = await chatWithFallback({
+    const { result: out } = await chatWithFallback({
       ...params,
       onDelta: (d) => { if (!closed) { sendRole(); send(chunk({ content: d })); } },
     }, model, models, chat, (mid) => { usedModelId = mid; });
@@ -465,7 +471,16 @@ async function handleChatCompletions(req, res, ctx) {
     }
     const text = (out && typeof out === 'object') ? (out.text || '') : String(out || '');
     if (body.stream_options && body.stream_options.include_usage) {
-      send({ ...chunk({}, 'stop'), usage: { prompt_tokens: estimateTokens(JSON.stringify(messages)), completion_tokens: estimateTokens(text), total_tokens: 0 } });
+      const promptTokens = estimateTokens(JSON.stringify(messages));
+      const completionTokens = estimateTokens(text);
+      send({
+        ...chunk({}, 'stop'),
+        usage: {
+          prompt_tokens: promptTokens,
+          completion_tokens: completionTokens,
+          total_tokens: promptTokens + completionTokens,
+        },
+      });
     } else {
       send(chunk({}, 'stop'));
     }
