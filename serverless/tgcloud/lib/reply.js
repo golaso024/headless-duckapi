@@ -63,7 +63,7 @@ export function mdToHtml(src) {
 
 const NO_PREVIEW = { link_preview_options: { is_disabled: true } };
 
-const WEBAPP_URL = 'https://app<YOUR_APP_ID>.tgcloud.ai/'; // Mini App (web/ static folder) — replace <YOUR_APP_ID> with your app id
+const WEBAPP_URL = 'https://app8921701796.tgcloud.ai/'; // Mini App (web/ static folder) — app id of this deployment
 
 // Persistent menu above the input field (reply keyboard). Labels are live:
 // they reflect the chat's current settings, and are refreshed after each change.

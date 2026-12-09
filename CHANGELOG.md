@@ -1,5 +1,34 @@
 # Changelog
 
+## v1.4.1
+
+### Fixed: duck.ai antibot update (Dec 2026) — HTTP 418 for everyone
+duck.ai shipped a new antibot generation; every request answered `418 ERR_BN_LIMIT` /
+`ERR_CHALLENGE`, so both the Telegram bot and the OpenAI-compatible API stopped working.
+Root causes found by live reverse-engineering of the new challenge bundle
+(`entry.duckai.f14d37dec14426c07b3a.js`):
+
+- **Transport**: duck.ai now rejects HTTP/1.1 requests outright. `duckai.js` gained its own
+  `duckaiFetch` HTTP/2 transport (h2 via ALPN, real header order, `:authority`/`:path` pseudo-headers).
+  The tgcloud handlers no longer pass `sdk.fetch` (HTTP/1.1) into `chat()`/`getModels()` —
+  the internal HTTP/2 fetch is used instead. Same for the VPS bot build.
+- **Challenge v4 (hidden iframe)**: probes now run inside a `display:none` iframe — layout
+  metrics are **zero** there, and the backend verifies the reported sums against per-challenge
+  HMACs. The browser mock reported laid-out values (`1`) -> sums off by 4 -> `418`.
+  The mock now reports hidden-iframe truth: `offset*`/`client*`/`scroll*` = 0, all-zero
+  `getBoundingClientRect`, while `getComputedStyle` still resolves declared `cssText`.
+- **Consent-era headers**: added required `x-duckai-consent-purposes`, `x-duckai-response-id`,
+  `x-duckai-continuation`, `x-duckai-tool-approval`.
+- **Stack signature**: updated `meta.stack` offsets to the new bundle
+  (`entry.duckai.f14d37dec14426c07b3a.js`).
+
+Verified live: `chat()` passes the challenge and streams answers (4/5 immediate, 1 after
+2 retries; before the fix — 0/N, always 418). `bot/lib/duckai.js` and
+`serverless/tgcloud/lib/duckai.js` remain byte-identical; full `npm test` green.
+
+Note: `PROXY_URL` in `api.js`/`discord.js` still tunnels through HTTP/1.1 proxies —
+if you see 418 with a proxy configured, that's why (proxy mode is outside the h2 layer yet).
+
 ## v1.4.0
 
 ### Highlights & Credits

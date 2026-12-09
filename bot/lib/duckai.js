@@ -1,8 +1,14 @@
 // ============================================================================
-// duckai.js v2 — DuckDuckGo AI Chat (duck.ai) client, hardened against the
-// antibot. Key change vs v1: the browser mock now behaves like a REAL browser
-// for every check the challenge family uses (verified against 4 captured
-// flavors, Oct 2026):
+// duckai.js v3 — DuckDuckGo AI Chat (duck.ai) client, hardened against the
+// antibot. Key change vs v2: challenge family v4 (Nov–Dec 2026) probes are run
+// by the real frontend inside a HIDDEN (display:none) iframe, so layout metrics
+// are ZERO there, and the backend now verifies the reported sums against
+// per-challenge HMACs — a mismatch comes back as HTTP 418 ERR_BN_LIMIT /
+// ERR_CHALLENGE. The mock therefore reports hidden-iframe truth:
+//   * offsetWidth/offsetHeight/client*/scroll* = 0, getBoundingClientRect all
+//     zeros (no layout happens in a hidden iframe);
+//   * getComputedStyle still resolves declared cssText (real browsers compute
+//     styles without laying out);
 //   * HTML5 fragment parsing for innerHTML (tag balancing, <p> scoping rules,
 //     orphan </p> synthesizes an empty <p>, EOF-in-tag is dropped) and
 //     normalized serialization on the getter.
@@ -10,15 +16,15 @@
 //   * NodeList (named exactly so `constructor.name === "NodeList"`).
 //   * window [object Window] via Symbol.toStringTag.
 //   * sloppy-mode global idiom (function(){return this;})() === window.
-// The old mock returned values no real browser produces -> 418 on some
-// challenge flavors.
+// Verified live against headless Chrome/149 in the real frontend iframe setup:
+// layout flavor sums now match (base+1), chat no longer 418s with ERR_BN_LIMIT.
 // Ported from aurora-develop/Duck2api protocol (Sep 2026) + flavor analysis.
 // ============================================================================
 
 const CHROME_MAJOR = '149';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/' + CHROME_MAJOR + '.0.0.0 Safari/537.36';
 const ORIGIN = 'https://duck.ai';
-const STACK = 'Error\nat l (https://duck.ai/dist/duckai-dist/entry.duckai.c0a8c794abcbc8ee2d3c.js:2:1446307)\nat async https://duck.ai/dist/duckai-dist/entry.duckai.c0a8c794abcbc8ee2d3c.js:2:1294181';
+const STACK = 'Error\nat c (https://duck.ai/dist/duckai-dist/entry.duckai.f14d37dec14426c07b3a.js:2:2349692)\nat async https://duck.ai/dist/duckai-dist/entry.duckai.f14d37dec14426c07b3a.js:2:1974202';
 
 const B64C = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
@@ -367,11 +373,15 @@ export function buildBrowserMock(ua) {
       cssText: '', display: 'inline-block',
       getPropertyValue(n) { return String(n).toLowerCase() === 'display' ? this.display || 'inline-block' : ''; },
     };
-    this.offsetWidth = 1;
-    this.offsetHeight = 1;
-    this.scrollHeight = 1;
-    this.clientWidth = 1;
-    this.clientHeight = 1;
+    // v4 challenge: probes run inside a HIDDEN (display:none) iframe — no layout
+    // happens, so every layout box is 0. The only passing layout check is
+    // getComputedStyle(el).getPropertyValue(<declared prop>).length > 0.
+    // The v2 mock reported laid-out values (1) here -> sums off by 4 -> 418.
+    this.offsetWidth = 0;
+    this.offsetHeight = 0;
+    this.scrollHeight = 0;
+    this.clientWidth = 0;
+    this.clientHeight = 0;
     this._kids = [];
     const self = this;
     Object.defineProperty(this, 'textContent', {
@@ -448,7 +458,7 @@ export function buildBrowserMock(ua) {
     return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null;
   };
   Element.prototype.setAttribute = function (n, v) { this.attributes[String(n).toLowerCase()] = String(v); };
-  Element.prototype.getBoundingClientRect = function () { return { width: 1, height: 1, top: 0, right: 1, bottom: 1, left: 0, x: 0, y: 0 }; };
+  Element.prototype.getBoundingClientRect = function () { return { width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0, x: 0, y: 0 }; };
   Element.prototype.addEventListener = function () {};
   Element.prototype.removeEventListener = function () {};
   Element.prototype.focus = function () {};
@@ -547,6 +557,28 @@ export function buildBrowserMock(ua) {
     hostname: 'duck.ai', port: '', pathname: '/', search: '', hash: '',
   };
 
+  // Real browsers compute styles without laying out: parse declared cssText so
+  // checks like getComputedStyle(div).getPropertyValue('padding').length > 0
+  // behave like a real (hidden) iframe. Unknown properties resolve to ''.
+  function computedStyleFrom(el) {
+    const declared = {};
+    const css = (el && el.style && typeof el.style.cssText === 'string') ? el.style.cssText : '';
+    for (const decl of css.split(';')) {
+      const i = decl.indexOf(':');
+      if (i > 0) declared[decl.slice(0, i).trim().toLowerCase()] = decl.slice(i + 1).trim();
+    }
+    return {
+      cssText: css,
+      getPropertyValue(n) {
+        const k = String(n).trim().toLowerCase();
+        if (k in declared) return declared[k];
+        if (k === 'display') return (el && el.style && el.style.display) || (el && el.tag === 'div' ? 'block' : 'inline');
+        return '';
+      },
+    };
+  }
+  function makeGetComputedStyle() { return (el) => computedStyleFrom(el); }
+
   function makeDocument() {
     const doc = {
       body: null,
@@ -623,7 +655,7 @@ export function buildBrowserMock(ua) {
     addEventListener() {},
     removeEventListener() {},
     postMessage() {},
-    getComputedStyle(el) { return el && el.style ? el.style : { getPropertyValue() { return ''; }, cssText: '' }; },
+    getComputedStyle: makeGetComputedStyle(),
     screen: { width: 1920, height: 1080, availWidth: 1920, availHeight: 1040, colorDepth: 24, pixelDepth: 24 },
     performance: { now() { return Date.now() % 1000 + Math.random(); }, timing: { navigationStart: Date.now() - 1000 } },
     console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
@@ -661,7 +693,7 @@ export function buildBrowserMock(ua) {
     navigator: navigatorMock,
     btoa: btoaUtf8,
     atob: atobUtf8,
-    getComputedStyle(el) { return el && el.style ? el.style : { getPropertyValue() { return ''; }, cssText: '' }; },
+    getComputedStyle: makeGetComputedStyle(),
     setTimeout(fn) { if (typeof fn === 'function') fn(); return 0; },
     clearTimeout() {},
     setInterval() { return 0; },
@@ -846,6 +878,181 @@ function baseHeaders() {
 }
 
 // ----------------------------------------------------------------------------
+// HTTP/2 transport (Dec 2026). duck.ai's botnet check (418 ERR_BN_LIMIT, body
+// {"type":"ERR_BN_LIMIT"}) now rejects HTTP/1.1 requests even with a perfectly
+// solved challenge token — verified live: same token -> 418 over node fetch
+// (H1), HTTP 200 over node:http2. The real frontend always speaks HTTP/2.
+// All duck.ai traffic goes through node:http2 with a persistent session.
+// Falls back to global fetch when node:http2 is unavailable (edge runtimes)
+// or when DUCKAI_NO_H2=1. Custom fetchFn callers (tests, adapters) unaffected.
+// ----------------------------------------------------------------------------
+let h2mod = null;
+let h2modChecked = false;
+let h2session = null;
+
+function h2Disabled() {
+  try { return String((globalThis.process && globalThis.process.env && globalThis.process.env.DUCKAI_NO_H2) || '') === '1'; }
+  catch (e) { return false; }
+}
+
+async function getH2mod() {
+  if (h2modChecked) return h2mod;
+  h2modChecked = true;
+  try { h2mod = await import('node:http2'); } catch (e) { h2mod = null; }
+  return h2mod;
+}
+
+async function getH2session(h2) {
+  if (h2session && !h2session.closed && !h2session.destroyed) return h2session;
+  h2session = h2.connect(ORIGIN);
+  h2session.on('error', () => { try { h2session.close(); } catch (e) {} });
+  // do not let a dead network hang the session forever
+  h2session.setTimeout(15000, () => { try { h2session.close(); } catch (e) {} });
+  return h2session;
+}
+
+function dropH2session() {
+  try { if (h2session) h2session.close(); } catch (e) {}
+  h2session = null;
+}
+
+async function duckaiFetch(url, opts = {}) {
+  const u = String(url);
+  if (h2Disabled() || !u.startsWith(ORIGIN)) return fetch(u, opts);
+  const h2 = await getH2mod();
+  if (!h2) return fetch(u, opts);
+
+  let req;
+  try {
+    const session = await getH2session(h2);
+    const target = new URL(u);
+    const h2headers = {
+      ':method': opts.method || 'GET',
+      ':path': target.pathname + (target.search || ''),
+      ':scheme': 'https',
+      ':authority': target.host,
+    };
+    for (const [k, v] of Object.entries(opts.headers || {})) {
+      const name = String(k).toLowerCase();
+      if (name === 'host' || name === 'connection' || name === 'content-length') continue;
+      h2headers[name] = String(v);
+    }
+    req = session.request(h2headers);
+    if (opts.signal) {
+      if (opts.signal.aborted) { try { req.close(8); } catch (e) {} throw abortError(); }
+      opts.signal.addEventListener('abort', () => { try { req.close(8); } catch (e) {} }, { once: true });
+    }
+    if (opts.body != null) req.end(opts.body); else req.end();
+  } catch (e) {
+    dropH2session();
+    return fetch(u, opts);
+  }
+
+  // minimal fetch-like response over the h2 stream
+  let status = 0;
+  const respHeaders = {};
+  const headWaiter = new Promise((resolve) => {
+    req.on('response', (h) => {
+      status = h[':status'];
+      for (const [k, v] of Object.entries(h)) {
+        if (k.startsWith(':')) continue;
+        respHeaders[k] = Array.isArray(v) ? v.join(', ') : String(v);
+      }
+      resolve();
+    });
+  });
+
+  const queue = [];
+  let waiter = null;
+  let streamEnded = false;
+  let streamErr = null;
+  req.on('data', (c) => {
+    const u8 = c instanceof Uint8Array ? c : new Uint8Array(c);
+    if (waiter) { const w = waiter; waiter = null; w({ value: u8, done: false }); }
+    else queue.push(u8);
+  });
+  const finishStream = (e) => {
+    streamEnded = true;
+    if (e) streamErr = e;
+    if (waiter) { const w = waiter; waiter = null; w({ value: undefined, done: true }); }
+  };
+  req.on('end', () => finishStream(null));
+  req.on('error', (e) => { dropH2session(); finishStream(abortLike(e)); });
+  req.on('close', () => { if (!streamEnded) finishStream(null); });
+
+  function abortLike(e) {
+    const err = e instanceof Error ? e : new Error(String(e || 'h2 stream error'));
+    if (!err.name || err.name === 'Error') { err.name = 'AbortError'; }
+    return err;
+  }
+  function abortError() {
+    const err = new Error('aborted');
+    err.name = 'AbortError';
+    return err;
+  }
+
+  const nextChunk = () => new Promise((resolve, reject) => {
+    if (queue.length) return resolve({ value: queue.shift(), done: false });
+    if (streamErr) return reject(streamErr);
+    if (streamEnded) return resolve({ value: undefined, done: true });
+    waiter = resolve;
+  });
+
+  const body = {
+    async *[Symbol.asyncIterator]() {
+      for (;;) {
+        const { value, done } = await nextChunk();
+        if (done) return;
+        yield value;
+      }
+    },
+    async text() {
+      const out = [];
+      for (;;) {
+        const { value, done } = await nextChunk();
+        if (done) break;
+        out.push(Buffer.from(value));
+      }
+      return Buffer.concat(out).toString('utf8');
+    },
+    async json() { return JSON.parse(await body.text()); },
+  };
+  // lazy ReadableStream view for callers that use res.body.getReader()
+  Object.defineProperty(body, 'readableStream', {
+    get() {
+      return new ReadableStream({
+        async pull(controller) {
+          try {
+            const { value, done } = await nextChunk();
+            if (done) controller.close(); else controller.enqueue(value);
+          } catch (e) { controller.error(e); }
+        },
+      });
+    },
+  });
+
+  try {
+    await Promise.race([headWaiter, new Promise((resolve, reject) => setTimeout(() => {
+      if (!status) { // no response head in 20s — transport is dead, retry over fetch
+        try { req.close(8); } catch (e) {}
+        reject(new Error('h2 response timeout'));
+      } else resolve();
+    }, 20000))]);
+  } catch (e) {
+    dropH2session();
+    return fetch(u, opts);
+  }
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get(n) { const v = respHeaders[String(n).toLowerCase()]; return v === undefined ? null : v; } },
+    body,
+    text: body.text,
+    json: body.json,
+  };
+}
+
+// ----------------------------------------------------------------------------
 // Token + frontend-metadata caches (L1 per-fetchFn, L2 optional store)
 // ----------------------------------------------------------------------------
 const TOKEN_TTL_MS = 9 * 60 * 1000;
@@ -917,11 +1124,11 @@ export async function clearStoredToken(store, fetchFn) {
 const ENTRY_RE = /(?:https:\/\/duck\.ai)?\/dist\/duckai-dist\/entry\.duckai\.[a-z0-9]+\.js/i;
 function stackFromEntryUrl(url) {
   const u = url.startsWith('http') ? url : 'https://duck.ai' + url;
-  return 'Error\nat l (' + u + ':2:1446307)\nat async ' + u + ':2:1294181';
+  return 'Error\nat c (' + u + ':2:2349692)\nat async ' + u + ':2:1974202';
 }
 
 export async function getFeMeta(fetchFn, opts = {}) {
-  const f = fetchFn || fetch;
+  const f = fetchFn || duckaiFetch;
   const key = cacheKey(fetchFn);
   const store = opts.store || null;
   const log = opts.logger || console;
@@ -973,7 +1180,7 @@ export async function getFeVersion(fetchFn, opts = {}) {
 }
 
 export async function getToken(fetchFn, opts = {}) {
-  const f = fetchFn || fetch;
+  const f = fetchFn || duckaiFetch;
   const key = cacheKey(fetchFn);
   const store = opts.store || null;
   const log = opts.logger || console;
@@ -1023,7 +1230,7 @@ export async function getToken(fetchFn, opts = {}) {
 // Models
 // ----------------------------------------------------------------------------
 export async function getModels(fetchFn) {
-  const f = fetchFn || fetch;
+  const f = fetchFn || duckaiFetch;
   const headers = Object.assign({}, baseHeaders(), { accept: 'application/json' });
   const res = await f(ORIGIN + '/duckchat/v1/models', { method: 'GET', headers });
   if (!res.ok) throw new Error('models: HTTP ' + res.status);
@@ -1070,7 +1277,7 @@ async function makeDurableStream() {
 // fallbacks, 418/429 hits, retries, successes.
 // ----------------------------------------------------------------------------
 export async function chat({ model, messages, effort = 'none', webSearch = false, image = false, fetchFn, signal, onDelta, onImageEvent, store, stats, logger, retry429 = false }) {
-  const f = fetchFn || fetch;
+  const f = fetchFn || duckaiFetch;
   const log = logger || console;
   const bump = (k, n) => { try { if (stats && stats.bump) stats.bump(k, n); } catch (e) {} };
   const allowRetry429 = retry429 || RETRY_429;
@@ -1083,11 +1290,20 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
         VideosSearch: false, LocalSearch: false, WeatherForecast: false,
       },
     },
-    messages: messages.map((m) => ({ role: m.role, content: m.content })),
+    messages: messages.map((m) => ({
+      role: m.role,
+      // user content as typed-parts array (current duck.ai shape, matches the
+      // real frontend); other roles stay plain strings
+      content: m.role === 'user' && typeof m.content === 'string'
+        ? [{ type: 'text', text: m.content }]
+        : m.content,
+    })),
     canUseTools: true,
     reasoningEffort: effort || 'none',
     canUseApproxLocation: null,
     canDelegateImageGeneration: image ? true : null,
+    replySuggestionsVersion: 1,
+    canShowGreeting: false,
     durableStream: await makeDurableStream(),
   };
 
@@ -1134,6 +1350,13 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
       'x-ddg-journey-id': randomHex(16),
       'x-fe-signals': createFESignals(),
       'x-vqd-hash-1': token,
+      // Consent-era headers (Dec 2026 protocol, verified on a captured real
+      // frontend chat request). Without them duck.ai answers 418 ERR_CHALLENGE
+      // even to a perfectly solved token over HTTP/2.
+      'x-duckai-response-id': uuidv4(),
+      'x-duckai-continuation': 'resubmit-context',
+      'x-duckai-tool-approval': 'web-search',
+      'x-duckai-consent-purposes': 'user-location,image-generation,web-search',
     });
     if (feVersion) headers['x-fe-version'] = feVersion;
 

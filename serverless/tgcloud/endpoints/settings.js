@@ -8,9 +8,9 @@ import { chats, messages } from '../schema.js';
 import { getChatRow, listModels, modelName, historyCount, EFFORTS, EFFORT_LABELS } from '../lib/settings.js';
 import { touchUser, bumpDaily } from '../lib/metrics.js';
 
-async function snapshot(chatId, fetchFn) {
+async function snapshot(chatId) {
   const row = await getChatRow(chatId);
-  const models = await listModels(fetchFn);
+  const models = await listModels();
   return {
     model: row.model,
     modelLabel: modelName(row.model, models),
