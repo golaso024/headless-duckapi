@@ -265,8 +265,7 @@ async function cmdImg(msg, row, uid, arg) {
       webSearch: false,
       image: true,
       messages: [{ role: 'user', content: prompt }],
-      // no fetchFn: duckai.js must use its internal duckaiFetch (HTTP/2).
-      // sdk.fetch (HTTP/1.1) gets 418 ERR_BN_LIMIT from duck.ai (Dec 2026).
+      fetchFn: sdkFetch,
       store: duckStore,
       stats: makeDuckStats(),
       onImageEvent: (ev) => {
@@ -402,8 +401,7 @@ async function runChat(msg, row, uid) {
       effort: row.effort,
       webSearch: row.webSearch,
       messages: payload,
-      // no fetchFn: duckai.js must use its internal duckaiFetch (HTTP/2).
-      // sdk.fetch (HTTP/1.1) gets 418 ERR_BN_LIMIT from duck.ai (Dec 2026).
+      fetchFn: sdkFetch,
       store: duckStore,
       stats: makeDuckStats(),
       onDelta: (d, f) => reply.push(d, f),

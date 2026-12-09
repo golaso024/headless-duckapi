@@ -39,11 +39,9 @@ export async function historyCount(chatId) {
 }
 
 // Live model list, falling back to the static one.
-export async function listModels() {
+export async function listModels(fetchFn) {
   try {
-    // no fetchFn: duckai.getModels() must use its internal duckaiFetch (HTTP/2
-    // transport) — sdk.fetch (HTTP/1.1) gets 418 ERR_BN_LIMIT from duck.ai
-    const models = await getModels();
+    const models = await getModels(fetchFn);
     if (models && models.length > 0) return models;
   } catch (e) { /* offline / rate-limited */ }
   return FALLBACK_MODELS.slice();
@@ -90,11 +88,11 @@ export function settingsInline() {
 // ---------------------------------------------------------------------------
 // Settings screen (text + keyboard)
 // ---------------------------------------------------------------------------
-export async function renderSettings(chatId) {
+export async function renderSettings(chatId, fetchFn) {
   const row = await getChatRow(chatId);
   const n = await historyCount(chatId);
   let models = null;
-  try { models = await listModels(); } catch (e) { /* static fallback inside */ }
+  try { models = await listModels(fetchFn); } catch (e) { /* static fallback inside */ }
   const text = [
     '⚙️ <b>Настройки</b>',
     '',

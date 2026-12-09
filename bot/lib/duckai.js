@@ -890,6 +890,17 @@ let h2mod = null;
 let h2modChecked = false;
 let h2session = null;
 
+// Transport fallback for runtimes without node:http2 and without a global
+// fetch (e.g. the Telegram Serverless V8 isolate, where only sdk.fetch exists).
+// Entry modules inject their platform fetch via setFallbackFetch().
+let fallbackFetch = null;
+export function setFallbackFetch(fn) { fallbackFetch = fn || null; }
+function baseTransport() {
+  if (fallbackFetch) return fallbackFetch;
+  if (typeof fetch === 'function') return fetch;
+  return null;
+}
+
 function h2Disabled() {
   try { return String((globalThis.process && globalThis.process.env && globalThis.process.env.DUCKAI_NO_H2) || '') === '1'; }
   catch (e) { return false; }
@@ -918,9 +929,11 @@ function dropH2session() {
 
 async function duckaiFetch(url, opts = {}) {
   const u = String(url);
-  if (h2Disabled() || !u.startsWith(ORIGIN)) return fetch(u, opts);
+  const base = baseTransport();
+  if (!base) throw new Error('duckai: no transport (no node:http2 and no fetch registered)');
+  if (h2Disabled() || !u.startsWith(ORIGIN)) return base(u, opts);
   const h2 = await getH2mod();
-  if (!h2) return fetch(u, opts);
+  if (!h2) return base(u, opts);
 
   let req;
   try {
@@ -945,7 +958,7 @@ async function duckaiFetch(url, opts = {}) {
     if (opts.body != null) req.end(opts.body); else req.end();
   } catch (e) {
     dropH2session();
-    return fetch(u, opts);
+    return base(u, opts);
   }
 
   // minimal fetch-like response over the h2 stream
@@ -1040,7 +1053,7 @@ async function duckaiFetch(url, opts = {}) {
     }, 20000))]);
   } catch (e) {
     dropH2session();
-    return fetch(u, opts);
+    return base(u, opts);
   }
   return {
     ok: status >= 200 && status < 300,

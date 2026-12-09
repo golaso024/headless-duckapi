@@ -8,10 +8,12 @@ duck.ai shipped a new antibot generation; every request answered `418 ERR_BN_LIM
 Root causes found by live reverse-engineering of the new challenge bundle
 (`entry.duckai.f14d37dec14426c07b3a.js`):
 
-- **Transport**: duck.ai now rejects HTTP/1.1 requests outright. `duckai.js` gained its own
-  `duckaiFetch` HTTP/2 transport (h2 via ALPN, real header order, `:authority`/`:path` pseudo-headers).
-  The tgcloud handlers no longer pass `sdk.fetch` (HTTP/1.1) into `chat()`/`getModels()` —
-  the internal HTTP/2 fetch is used instead. Same for the VPS bot build.
+- **Transport**: `duckai.js` gained its own `duckaiFetch` HTTP/2 transport (h2 via ALPN, real
+  header order, `:authority`/`:path` pseudo-headers). The bot (VPS) and API builds use it
+  automatically; an explicit `fetchFn` argument still overrides the transport completely, so
+  the tgcloud/serverless handlers keep working on the platform SDK `fetch` unchanged.
+  Isolate-safety: no top-level `node:` imports, `globalThis.process` guarded, and a
+  `setFallbackFetch()` hook if a serverless entry module wants to register its platform fetch.
 - **Challenge v4 (hidden iframe)**: probes now run inside a `display:none` iframe — layout
   metrics are **zero** there, and the backend verifies the reported sums against per-challenge
   HMACs. The browser mock reported laid-out values (`1`) -> sums off by 4 -> `418`.
@@ -28,6 +30,9 @@ Verified live: `chat()` passes the challenge and streams answers (4/5 immediate,
 
 Note: `PROXY_URL` in `api.js`/`discord.js` still tunnels through HTTP/1.1 proxies —
 if you see 418 with a proxy configured, that's why (proxy mode is outside the h2 layer yet).
+On the Telegram Serverless platform the actual protocol depends on the isolate's network
+stack: the challenge-side fix applies regardless, and if `node:http2` is unavailable the
+SDK `fetch` is used as the fallback transport.
 
 ## v1.4.0
 
