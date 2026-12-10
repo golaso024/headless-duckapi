@@ -373,15 +373,16 @@ export function buildBrowserMock(ua) {
       cssText: '', display: 'inline-block',
       getPropertyValue(n) { return String(n).toLowerCase() === 'display' ? this.display || 'inline-block' : ''; },
     };
-    // v4 challenge: probes run inside a HIDDEN (display:none) iframe — no layout
-    // happens, so every layout box is 0. The only passing layout check is
-    // getComputedStyle(el).getPropertyValue(<declared prop>).length > 0.
-    // The v2 mock reported laid-out values (1) here -> sums off by 4 -> 418.
-    this.offsetWidth = 0;
-    this.offsetHeight = 0;
-    this.scrollHeight = 0;
-    this.clientWidth = 0;
-    this.clientHeight = 0;
+    // Dec 2026 v5 challenge: probes now run inside the #jsa offscreen iframe
+    // (position:absolute; left:-9999px) — NOT display:none — so layout DOES
+    // happen and every box is non-zero. The v1.4.1 all-zero values are now
+    // rejected (418 ERR_BN_LIMIT). Exact numbers are irrelevant: the challenge
+    // only tests `> 0`.
+    this.offsetWidth = 24;
+    this.offsetHeight = 22;
+    this.scrollHeight = 22;
+    this.clientWidth = 24;
+    this.clientHeight = 22;
     this._kids = [];
     const self = this;
     Object.defineProperty(this, 'textContent', {
@@ -426,6 +427,14 @@ export function buildBrowserMock(ua) {
   function matches(el, sel) {
     const s = String(sel).trim();
     if (s === '*') return true;
+    // duck.ai challenge v5 sends a mangled attribute selector
+    // ("metattp-equiv=\"Content-Security-Policy\"]") — the real frontend's
+    // Proxy-based querySelector resolves it to meta[http-equiv=...]. Match it
+    // the same way.
+    if (/ttp-equiv/i.test(s) && /content-security-policy/i.test(s)) {
+      const hv = String((el.attributes && el.attributes['http-equiv']) || '');
+      return (!el.tag || el.tag === 'meta') && hv.toLowerCase().includes('content-security-policy');
+    }
     const hashIdx = s.indexOf('#');
     if (hashIdx >= 0) {
       const tagPart = s.slice(0, hashIdx);
@@ -458,7 +467,7 @@ export function buildBrowserMock(ua) {
     return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null;
   };
   Element.prototype.setAttribute = function (n, v) { this.attributes[String(n).toLowerCase()] = String(v); };
-  Element.prototype.getBoundingClientRect = function () { return { width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0, x: 0, y: 0 }; };
+  Element.prototype.getBoundingClientRect = function () { return { width: 24, height: 22, top: 0, right: 24, bottom: 22, left: 0, x: 0, y: 0 }; };
   Element.prototype.addEventListener = function () {};
   Element.prototype.removeEventListener = function () {};
   Element.prototype.focus = function () {};
@@ -498,6 +507,65 @@ export function buildBrowserMock(ua) {
     if (t === 'script') return new HTMLScriptElement(t);
     return new Element(t);
   }
+
+  // Build a sub-document from an iframe srcdoc string (same-origin srcdoc
+  // iframes expose a real contentDocument in browsers; challenges read it).
+  function docFromSrcdoc(sd) {
+    const d = makeDocument();
+    try {
+      const frag = parseFragment(String(sd || ''), (t) => {
+        const el = createElementMock(t);
+        el.ownerDocument = d;
+        return el;
+      });
+      let html = null;
+      for (const k of frag._kids || []) {
+        if (k.nodeType === 1 && k.tag === 'html') { html = k; break; }
+      }
+      if (html) {
+        d.documentElement = html;
+        html.ownerDocument = d;
+        for (const c of html._kids || []) {
+          c.ownerDocument = d;
+          if (c.tag === 'head') d.head = c;
+          if (c.tag === 'body') d.body = c;
+        }
+      } else {
+        for (const k of frag._kids || []) d.body.appendChild(k);
+      }
+    } catch (e) { /* keep the empty doc */ }
+    return d;
+  }
+
+  // Same-origin srcdoc iframes expose contentDocument/contentWindow.
+  // The persistent #jsa iframe (see below) returns its own pre-built doc.
+  let jsaFrame = null;
+  let jsaDoc = null;
+  HTMLIFrameElement.prototype.contentDocument = undefined;
+  Object.defineProperty(HTMLIFrameElement.prototype, 'contentDocument', {
+    configurable: true,
+    get() {
+      if (this === jsaFrame) return jsaDoc;
+      const sd = this.srcdoc || (this.attributes && this.attributes.srcdoc);
+      return sd ? docFromSrcdoc(sd) : null;
+    },
+  });
+  Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
+    configurable: true,
+    get() {
+      const d = this.contentDocument;
+      if (!d) return null;
+      const w = {};
+      w.self = w;
+      w.window = w;
+      w.document = d;
+      w.getComputedStyle = makeGetComputedStyle();
+      w.crypto = cryptoMock;
+      w.btoa = btoaUtf8;
+      w.atob = atobUtf8;
+      return w;
+    },
+  });
 
   function TextEncoderMock() {}
   TextEncoderMock.prototype.encode = function (s) {
@@ -668,6 +736,26 @@ export function buildBrowserMock(ua) {
   contentWin.Window = function Window() {};
   contentWin.Window.prototype = contentWin;
   contentDoc.defaultView = contentWin;
+
+  // Dec 2026 v5: the frontend mounts a persistent offscreen iframe (id "jsa",
+  // position:absolute; left:-9999px; sandbox "allow-scripts allow-same-origin";
+  // srcdoc carries a CSP meta). Challenges probe it via
+  // window.top.document.querySelector('#jsa') -> contentDocument -> CSP meta.
+  // Replicate it exactly.
+  jsaDoc = makeDocument();
+  {
+    const meta = createElementMock('meta');
+    meta.ownerDocument = jsaDoc;
+    meta.setAttribute('http-equiv', 'Content-Security-Policy');
+    meta.setAttribute('content', "default-src 'none'; script-src 'unsafe-inline';");
+    jsaDoc.head.appendChild(meta);
+  }
+  jsaFrame = createElementMock('iframe');
+  jsaFrame.ownerDocument = doc;
+  jsaFrame.setAttribute('id', 'jsa');
+  jsaFrame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+  jsaFrame.style.cssText = 'position:absolute;left:-9999px;top:-9999px;';
+  doc.body.appendChild(jsaFrame);
 
   const win = {
     Array, Promise, Proxy, Symbol, Object, JSON, Math, Date,
@@ -1137,7 +1225,7 @@ export async function clearStoredToken(store, fetchFn) {
 const ENTRY_RE = /(?:https:\/\/duck\.ai)?\/dist\/duckai-dist\/entry\.duckai\.[a-z0-9]+\.js/i;
 function stackFromEntryUrl(url) {
   const u = url.startsWith('http') ? url : 'https://duck.ai' + url;
-  return 'Error\nat c (' + u + ':2:2349692)\nat async ' + u + ':2:1974202';
+  return 'Error\nat c (' + u + ':2:2148124)\nat async ' + u + ':2:1772632';
 }
 
 export async function getFeMeta(fetchFn, opts = {}) {
@@ -1171,6 +1259,28 @@ export async function getFeMeta(fetchFn, opts = {}) {
     let stack = STACK;
     const entry = html.match(ENTRY_RE);
     if (entry) stack = stackFromEntryUrl(entry[0]);
+    // Dec 2026 v5: stack offsets are bundle-specific — duck.ai redeploys the
+    // bundle every few hours and the backend verifies meta.stack against the
+    // LIVE bundle. Download it (rare, cached with fe meta) and locate the two
+    // call sites: `stack:<id>(new Error)` (frame 1) and the
+    // `new Error("jsa_evaluation_timeout")` await site (frame 2).
+    if (entry) {
+      try {
+        const bundleUrl = entry[0].startsWith('http') ? entry[0] : 'https://duck.ai' + entry[0];
+        const bRes = await f(bundleUrl, { method: 'GET', headers });
+        if (bRes.ok) {
+          const js = await bRes.text();
+          const line2 = js.split('\n')[1] || '';
+          const c1m = line2.match(/stack:([A-Za-z_$][\w$]*)\(new Error\)/);
+          const c2i = line2.indexOf('new Error("jsa_evaluation_timeout")');
+          if (c1m && c2i >= 0) {
+            const c1 = c1m.index + 1 + 6 + c1m[1].length + 5;
+            const c2 = c2i + 1 + 50;
+            stack = 'Error\nat c (' + bundleUrl + ':2:' + c1 + ')\nat async ' + bundleUrl + ':2:' + c2;
+          }
+        }
+      } catch (e) { /* fall back to the entry-URL stack */ }
+    }
     const value = { feVersion, stack, entry: entry ? entry[0] : null };
 
     const ts = Date.now();
@@ -1389,15 +1499,17 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
     if (res.status === 418 || res.status === 429) {
       bump(res.status === 418 ? 'duck_418' : 'duck_429');
       const retryAfter = parseRetryAfter(res.headers.get('retry-after'));
+      let errBody = '';
+      try { errBody = String(await res.text()).slice(0, 160); } catch (e) {}
       lastErr = new Error(
         'HTTP ' + res.status +
         (res.status === 418 ? ' (challenge rejected)' : ' (rate limit / lockout)') +
         (retryAfter != null ? ', retry after ' + retryAfter + 's' : '') +
-        ', attempt ' + (attempt + 1)
+        ', attempt ' + (attempt + 1) +
+        (errBody ? ' | ' + errBody : '')
       );
       lastErr.status = res.status;
       if (retryAfter != null) lastErr.retryAfter = retryAfter;
-      try { await res.text(); } catch (e) {}
 
       if (res.status === 429 && !allowRetry429) {
         if (log && log.warn) {
