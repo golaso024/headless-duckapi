@@ -190,12 +190,12 @@ export async function renderStats() {
   }).from(users).all();
 
   const MODEL_LABELS = {
-    'gpt-5.6-terra': 'GPT-5.6 Terra',
+    'gpt-6.1-terra': 'GPT-6.1 Terra', 'gpt-5.6-terra': 'GPT-5.6 Terra (стар.)',
     'gpt-6-luna': 'GPT-6 Luna',
     'gpt-5.4-mini': 'GPT-5.4 mini',
     'claude-sonnet-5-5': 'Claude Sonnet 5.5',
     'claude-haiku-4-5': 'Claude Haiku 4.5',
-    'gpt-5.6-sol': 'GPT-5.6 Sol',
+    'gpt-6.2-sol': 'GPT-6.2 Sol', 'gpt-5.6-sol': 'GPT-5.6 Sol (стар.)',
     'claude-opus-5-5': 'Claude Opus 5.5',
     'mistral-small-2603': 'Mistral Small',
     'tinfoil/gpt-oss-120b': 'GPT-OSS 120B',
@@ -288,9 +288,9 @@ export async function renderStatsRich() {
   const tAll = estTokens(tInAll + tOutAll);
 
   const MODEL_LABELS = {
-    'gpt-5.6-terra': 'GPT-5.6 Terra', 'gpt-6-luna': 'GPT-6 Luna', 'gpt-5.4-mini': 'GPT-5.4 mini',
+    'gpt-6.1-terra': 'GPT-6.1 Terra', 'gpt-5.6-terra': 'GPT-5.6 Terra (стар.)', 'gpt-6-luna': 'GPT-6 Luna', 'gpt-5.4-mini': 'GPT-5.4 mini',
     'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-haiku-4-5': 'Claude Haiku 4.5',
-    'gpt-5.6-sol': 'GPT-5.6 Sol', 'claude-opus-5-5': 'Claude Opus 5.5',
+    'gpt-6.2-sol': 'GPT-6.2 Sol', 'gpt-5.6-sol': 'GPT-5.6 Sol (стар.)', 'claude-opus-5-5': 'Claude Opus 5.5',
     'mistral-small-2603': 'Mistral Small', 'tinfoil/gpt-oss-120b': 'GPT-OSS 120B', 'tinfoil/gemma4-31b': 'Gemma 4 31B',
   };
 
