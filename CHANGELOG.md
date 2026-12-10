@@ -1,5 +1,34 @@
 # Changelog
 
+## v1.4.2
+
+### Challenge v5: live-bundle stack offsets
+duck.ai redeploys its frontend bundle every few hours (`entry.duckai.<hash>.js` rotates), and
+the backend now verifies the challenge `meta.stack` against the **live** bundle — a hardcoded
+offset from yesterday rejects with `418` today. `getFeMeta()` now downloads the current bundle
+(rare, cached together with the fe meta), locates the two call sites
+(`stack:<id>(new Error)` frame + the `new Error("jsa_evaluation_timeout")` await site) and
+builds the stack string from the real offsets. Also probes run in an offscreen `#jsa` iframe
+with laid-out metrics, matching the Dec 2026 capture.
+
+### Resilience patches
+- `chat()`: **HTTP 400 → effort downgrade** — when a model rejects the requested
+  `reasoningEffort`, retry automatically with `medium → low → none` instead of failing.
+- `getFeMeta()`: **stale fe-meta fallback** — if `duck.ai/` is unreachable (network drop,
+  rate limit), fall back to the last stored meta regardless of TTL instead of throwing.
+
+### Telegram serverless: cloud design is now protected in git
+The tgcloud modules lived only in the cloud and were lost twice during deploys. The full
+cloud state (rich messages, widgets, threads, memory, tools, scheduler, cards, imgflow) is
+now the [`cloud-design` branch](https://github.com/golaso024/headless-duckapi/tree/cloud-design)
+— the source of truth for `serverless/tgcloud/`. Never overwrite it with a plain tree.
+
+### Known issue
+Some requests still answer `418` after a solved challenge: the new bundle ships an
+`auth/authorize → auth/token → auth/callback` flow that the solver does not replay yet.
+Under investigation for v1.4.3. Model names also rotated again (`gpt-6.1-terra` replaces
+`gpt-6-luna`) — run `/models` to see the live list.
+
 ## v1.4.1
 
 ### Fixed: duck.ai antibot update (Dec 2026) — HTTP 418 for everyone
