@@ -1,175 +1,58 @@
-// Main handler: commands + AI chat (text and photos) via duck.ai.
+// Main handler: AI chat (text and photos) via duck.ai + карточка-меню Rich Messages.
+// Команд в меню больше нет, кроме /start: всё остальное — кнопки карточки
+// (меню ⇄ рисование ⇄ настройки морфятся на месте). /stats остался скрытым
+// для владельца. Обычные тексты → чат с моделями, фото → vision.
 import { api, db, fetch as sdkFetch, InputFile } from 'sdk';
 import { eq, desc, and, lt } from 'sdk/db';
-import { chats, messages, config, statsDaily } from '../schema.js';
+import { messages, config as configTable } from '../schema.js';
 import { chat as duckChat, bytesToBase64, b64ToBytes } from '../lib/duckai.js';
 import { sniffImageMime, jpegToPngDataUrl } from '../lib/imgconv.js';
-import { StreamReply, escHtml, friendlyError, mainKeyboard, cleanText } from '../lib/reply.js';
+import { StreamReply, escHtml, friendlyError, cleanText } from '../lib/reply.js';
+import { getChatRow, setSetting, applyTextSetting, refreshCardSilently } from '../lib/settings.js';
+import { sendCard, editOrResend } from '../lib/rich.js';
+import { startCard, skillsCard } from '../lib/cards.js';
+import { runImg, setAwaitImg, isAwaitImg } from '../lib/imgflow.js';
+import { getMemory, setMemory, memoryForPrompt } from '../lib/memory.js';
+import { toolsSpec, parseToolCall, runTool, saveChatFile } from '../lib/tools.js';
+import { getActiveThread, touchThread } from '../lib/threads.js';
+import { runDueTasks, listTasks } from '../lib/scheduler.js';
+import { routeWidget, runWidgetTrigger } from '../lib/widgets.js';
+
+// Скиллы — только личный чат; в группах список пуст.
+async function listTasksSafe(chatId) {
+  try {
+    if (!chatId || chatId < 0) return [];
+    return await listTasks(chatId);
+  } catch (e) { return []; }
+}
 import {
-  getChatRow, listModels, modelName, effortInline, modelsInline, renderSettings,
-  refreshReplyKeyboard, EFFORTS, EFFORT_LABELS,
-} from '../lib/settings.js';
-import {
-  touchUser, normalizeSource, bumpDaily, bumpModel, isAdmin, renderStats, makeDuckStats,
+  touchUser, normalizeSource, bumpDaily, bumpModel, isAdmin, renderStats, renderStatsRich, makeDuckStats,
 } from '../lib/metrics.js';
 import { maybeRunOneShotSetup } from '../lib/botsetup.js';
 
-const HISTORY_LIMIT = 12;  // messages sent to the model as context
-const KEEP_LIMIT = 60;     // history rows kept in the DB per chat
+const HISTORY_LIMIT = 60;       // messages sent to the model as context
+const HISTORY_MAX_CHARS = 60000; // …и суммарный бюджет символов (старые жертвуем первыми)
+const KEEP_LIMIT = 180;         // history rows kept in the DB per chat
 
-// /img: duck.ai's GenerateImage tool rides on a GPT chat model. Overrides via
-// the config table: 'img_model' (model id), 'img_daily_limit' (per user/day),
-// 'img_enabled' ('false' kills the feature without a redeploy).
-const IMG_MODEL_DEFAULT = 'gpt-6-luna';
-const IMG_DAILY_LIMIT = 3;
-
-const ALIASES = {
-  gpt: 'gpt-6-luna', gpt6: 'gpt-6-luna', luna: 'gpt-6-luna',
-  mini: 'gpt-5.4-mini', gptmini: 'gpt-5.4-mini', '5.4': 'gpt-5.4-mini',
-  claude: 'claude-haiku-4-5', haiku: 'claude-haiku-4-5',
-  mistral: 'mistral-small-2603',
-  oss: 'tinfoil/gpt-oss-120b',
-  gemma: 'tinfoil/gemma4-31b',
-};
-
-const START = 'Привет! Я AI-бот на Serverless Телеграма 🚀\n\n' +
-  'Работаю прямо в облаке Telegram — без серверов, модели через duck.ai: GPT-6 Luna, GPT-5.4 mini, Claude Haiku, Mistral и другие (бесплатные).\n\n' +
-  'Просто пиши — отвечу, ответы стримятся в живую. Можно кидать фото.\n' +
-  'Управление — кнопками меню под полем ввода и командами: /help';
-
-const HELP = [
-  '🤖 <b>AI-бот на Telegram Serverless</b> — работает прямо в облаке Телеграма, модели через duck.ai.',
-  '',
-  '<b>Кнопки меню</b> (под полем ввода):',
-  '🤖 Модели — выбрать модель (кнопками)',
-  '⚙️ Статус — настройки с быстрыми кнопками',
-  '🌐 Поиск — вкл/выкл веб-поиск',
-  '🧠 Размышления — выбрать уровень (◉ кнопками)',
-  '🎛 Настройки — Mini App в стиле Телеграма',
-  '🧹 Очистить историю — сброс диалога',
-  '',
-  '<b>Команды:</b>',
-  '/img &lt;описание&gt; — 🎨 нарисовать картинку (GPT Image 2)',
-  '/models — выбрать модель (кнопками)',
-  '/model &lt;имя&gt; — выбрать модель текстом (например: <code>/model claude</code>)',
-  '/effort — выбрать «размышления» кнопками',
-  '/effort none|low|medium — задать напрямую',
-  '/web — включить/выключить веб-поиск у модели',
-  '/reset — очистить историю диалога',
-  '/settings — настройки',
-  '/stats — статистика бота (только для владельца)',
-  '',
-  'Просто пиши текст — ответ стримится в живую. Можно кидать <b>фото</b> (с подписью или без).',
-  'Картинки — <code>/img утёнок-космонавт</code> 🎨',
-  'Алиасы моделей: gpt, mini, claude, mistral, oss, gemma.',
-].join('\n');
+const REMOVE_KEYBOARD = { remove_keyboard: true };
 
 // ---------------------------------------------------------------------------
 // DB helpers
 // ---------------------------------------------------------------------------
-async function pruneHistory(chatId) {
+async function pruneHistory(chatId, threadId) {
   const over = await db.select({ id: messages.id }).from(messages)
-    .where(eq(messages.chatId, chatId))
+    .where(and(eq(messages.chatId, chatId), eq(messages.threadId, threadId || 0)))
     .orderBy(desc(messages.id))
     .limit(1).offset(KEEP_LIMIT).all();
   if (over.length > 0) {
-    await db.delete(messages).where(and(eq(messages.chatId, chatId), lt(messages.id, over[0].id + 1))).run();
+    await db.delete(messages).where(and(
+      eq(messages.chatId, chatId), eq(messages.threadId, threadId || 0), lt(messages.id, over[0].id + 1))).run();
   }
 }
 
 // ---------------------------------------------------------------------------
-// Commands
+// Stats — скрытая команда владельца (в меню не публикуется)
 // ---------------------------------------------------------------------------
-async function cmdModels(chatId, currentModel) {
-  const models = await listModels(sdkFetch);
-  await api.sendMessage({
-    chat_id: chatId,
-    text: '🤖 Выбери модель (🔒 — тариф duck.ai Plus/Pro):',
-    reply_markup: modelsInline(models, currentModel),
-  });
-}
-
-async function cmdModel(chatId, row, arg) {
-  const raw = (arg || '').trim().toLowerCase().replace(/^tinfoil\//, '');
-  if (!raw) {
-    await api.sendMessage({ chat_id: chatId, text: 'Укажи модель: /model claude (или gpt, mini, mistral, oss, gemma, или полный id)' });
-    return;
-  }
-  let id = ALIASES[raw] || null;
-  if (!id) {
-    // try full id (with or without tinfoil/ prefix)
-    try {
-      const models = await listModels(sdkFetch);
-      const found = models.find((m) => m.id.toLowerCase() === raw || m.id.toLowerCase().endsWith('/' + raw));
-      id = found ? found.id : null;
-    } catch (e) { id = null; }
-  }
-  if (!id) {
-    await api.sendMessage({ chat_id: chatId, text: 'Не знаю модель «' + escHtml(arg) + '». Глянь список: /models' });
-    return;
-  }
-  await db.update(chats).set({ model: id }).where(eq(chats.chatId, chatId)).run();
-  const updated = Object.assign({}, row, { model: id });
-  await api.sendMessage({
-    chat_id: chatId,
-    text: '✅ Модель: <b>' + escHtml(modelName(id)) + '</b>',
-    parse_mode: 'HTML',
-    reply_markup: mainKeyboard(updated),
-  });
-}
-
-// /effort — no arg: inline radio picker; with arg: set directly.
-async function cmdEffort(chatId, row, arg) {
-  const v = (arg || '').trim().toLowerCase();
-  if (!v) {
-    await api.sendMessage({
-      chat_id: chatId,
-      text: '🧠 <b>Размышления</b> — выбери уровень:',
-      parse_mode: 'HTML',
-      reply_markup: effortInline(row.effort),
-    });
-    return;
-  }
-  if (!EFFORTS.includes(v)) {
-    await api.sendMessage({ chat_id: chatId, text: 'Использование: /effort none|low|medium (или просто /effort — выберу кнопками)' });
-    return;
-  }
-  await db.update(chats).set({ effort: v }).where(eq(chats.chatId, chatId)).run();
-  const updated = Object.assign({}, row, { effort: v });
-  await api.sendMessage({
-    chat_id: chatId,
-    text: '🧠 Размышления: <b>' + EFFORT_LABELS[v] + '</b>',
-    parse_mode: 'HTML',
-    reply_markup: mainKeyboard(updated),
-  });
-}
-
-async function cmdWeb(chatId, row) {
-  const next = !row.webSearch;
-  await db.update(chats).set({ webSearch: next }).where(eq(chats.chatId, chatId)).run();
-  await api.sendMessage({
-    chat_id: chatId,
-    text: next ? '🌐 Веб-поиск у модели: <b>включён</b>' : '🌐 Веб-поиск у модели: <b>выключен</b>',
-    parse_mode: 'HTML',
-    reply_markup: mainKeyboard(Object.assign({}, row, { webSearch: next })),
-  });
-}
-
-async function cmdReset(chatId, row) {
-  await db.delete(messages).where(eq(messages.chatId, chatId)).run();
-  await api.sendMessage({ chat_id: chatId, text: '🧹 История диалога очищена.', reply_markup: mainKeyboard(row) });
-}
-
-async function cmdSettings(chatId) {
-  const s = await renderSettings(chatId, sdkFetch);
-  await api.sendMessage({
-    chat_id: chatId,
-    text: s.text,
-    parse_mode: 'HTML',
-    reply_markup: s.keyboard,
-  });
-}
-
 async function cmdStats(chatId, from) {
   const ok = await isAdmin(from && from.id);
   if (!ok) {
@@ -181,141 +64,22 @@ async function cmdStats(chatId, from) {
     });
     return;
   }
-  const s = await renderStats();
-  await api.sendMessage({ chat_id: chatId, text: s, parse_mode: 'HTML' });
-}
-
-// ---------------------------------------------------------------------------
-// /img — GenerateImage (GPT Image 2 via duck.ai)
-// ---------------------------------------------------------------------------
-async function imgConfig(key, fallback) {
+  // rich-карточка (отдельное сообщение, ref карточки-меню не трогаем);
+  // rich-парсер подавился → старый добрый plain-HTML отчёт
   try {
-    const r = await db.select().from(config).where(eq(config.key, key)).get();
-    if (r && r.value !== null && r.value !== undefined && r.value !== '') return r.value;
-  } catch (e) { /* config must never break the bot */ }
-  return fallback;
-}
-
-async function imgUsedToday(uid) {
-  if (!uid) return 0;
-  try {
-    const row = await db.select({ imgs: statsDaily.imgs }).from(statsDaily)
-      .where(and(eq(statsDaily.day, todayStr()), eq(statsDaily.userId, uid))).get();
-    return (row && row.imgs) || 0;
-  } catch (e) { return 0; }
-}
-
-// Send a generated image (b64 jpeg) to a chat; counts metrics.
-async function deliverImage(chatId, img, caption, uid) {
-  const bytes = b64ToBytes(img.b64);
-  await api.sendPhoto({
-    chat_id: chatId,
-    photo: new InputFile(bytes, 'img.jpg', { type: 'image/jpeg' }),
-    caption: String(caption || '').slice(0, 1000) || undefined,
-  });
-  makeDuckStats().bump('duck_imgs');
-  if (uid) await bumpDaily(uid, 'imgs');
-}
-
-async function cmdImg(msg, row, uid, arg) {
-  const chatId = msg.chat.id;
-  const prompt = (arg || '').trim();
-  if (prompt.length < 2) {
-    await api.sendMessage({
+    const s = await renderStatsRich();
+    await api.sendRichMessage({
       chat_id: chatId,
-      text: '🎨 Опиши, что нарисовать:\n<code>/img утёнок-космонавт в открытом космосе</code>',
-      parse_mode: 'HTML',
-    });
-    return;
-  }
-
-  const enabled = await imgConfig('img_enabled', 'true');
-  if (enabled === 'false') {
-    await api.sendMessage({ chat_id: chatId, text: '🎨 Генерация картинок сейчас выключена.' });
-    return;
-  }
-
-  // Quota: duck.ai's free image allowance is shared by the whole isolate,
-  // so keep per-user daily caps (groups count as one "user").
-  const limit = parseInt(await imgConfig('img_daily_limit', String(IMG_DAILY_LIMIT)), 10) || IMG_DAILY_LIMIT;
-  const used = await imgUsedToday(uid);
-  if (used >= limit) {
-    await api.sendMessage({
-      chat_id: chatId,
-      text: '🎨 Дневной лимит картинок исчерпан (' + used + '/' + limit + ').\nОбнулится в 00:00 UTC.',
-    });
-    return;
-  }
-
-  const model = await imgConfig('img_model', IMG_MODEL_DEFAULT);
-  const progress = await api.sendMessage({
-    chat_id: chatId,
-    text: '🎨 Рисую: ' + escHtml(prompt.slice(0, 200)) + (prompt.length > 200 ? '…' : ''),
-  });
-  const progressId = progress && progress.message_id;
-  api.sendChatAction({ chat_id: chatId, action: 'upload_photo' }).catch(() => {});
-
-  let previewMsgId = null;
-  let chain = Promise.resolve(); // serialize the async UI updates from stream callbacks
-
-  try {
-    const out = await duckChat({
-      model,
-      effort: 'none',
-      webSearch: false,
-      image: true,
-      messages: [{ role: 'user', content: prompt }],
-      fetchFn: sdkFetch,
-      store: duckStore,
-      stats: makeDuckStats(),
-      onImageEvent: (ev) => {
-        chain = chain.then(async () => {
-          if (ev.type === 'title' && progressId) {
-            try {
-              await api.editMessageText({ chat_id: chatId, message_id: progressId, text: '🎨 ' + escHtml(ev.title) + '…' });
-            } catch (e) { /* "not modified" / throttled — cosmetic */ }
-          } else if (ev.type === 'preview' && !previewMsgId && ev.b64) {
-            try {
-              const m = await api.sendPhoto({
-                chat_id: chatId,
-                photo: new InputFile(b64ToBytes(ev.b64), 'preview.jpg', { type: 'image/jpeg' }),
-                caption: '⚡️ Черновик — финальная версия через пару секунд…',
-              });
-              previewMsgId = m.message_id;
-            } catch (e) { /* preview is cosmetic */ }
-          }
-        }).catch(() => {});
+      rich_message: {
+        html: s.html +
+          '<tg-button-row align="center"><tg-button type="callback_data" data="menu:new">🏠 В меню</tg-button></tg-button-row>',
       },
+      link_preview_options: { is_disabled: true },
     });
-
-    const img = (out && typeof out === 'object') ? out.image : null;
-    const text = (out && typeof out === 'object') ? cleanText(out.text || '').trim() : '';
-    await chain; // let preview/progress edits settle before touching the same messages
-
-    if (!img) {
-      const why = text || 'Модель не вернула картинку — попробуй переформулировать запрос 🙃';
-      const body = why.slice(0, 3500);
-      if (progressId) await api.editMessageText({ chat_id: chatId, message_id: progressId, text: body }).catch(() => {});
-      else await api.sendMessage({ chat_id: chatId, text: body });
-      return;
-    }
-
-    const caption = '🎨 ' + prompt.slice(0, 800) + (text ? '\n\n' + text.slice(0, 180) : '');
-    await deliverImage(chatId, img, caption, uid);
-    if (previewMsgId) await api.deleteMessage({ chat_id: chatId, message_id: previewMsgId }).catch(() => {});
-    if (progressId) await api.deleteMessage({ chat_id: chatId, message_id: progressId }).catch(() => {});
-
-    await db.insert(messages).values({ chatId, role: 'user', content: '/img ' + prompt.slice(0, 500), model }).run();
-    await db.insert(messages).values({ chatId, role: 'assistant', content: '[🖼 картинка: ' + prompt.slice(0, 200) + ']', model }).run();
-    await pruneHistory(chatId);
   } catch (e) {
-    console.error('[img] failed:', e);
-    if (uid) await bumpDaily(uid, 'errors');
-    const line = '⚠️ ' + escHtml(friendlyError(e));
-    try {
-      if (progressId) await api.editMessageText({ chat_id: chatId, message_id: progressId, text: line });
-      else await api.sendMessage({ chat_id: chatId, text: line });
-    } catch (e2) { /* ignore */ }
+    console.warn('[stats] rich failed:', e && e.description ? e.description : e);
+    const s = await renderStats();
+    await api.sendMessage({ chat_id: chatId, text: s, parse_mode: 'HTML' });
   }
 }
 
@@ -324,11 +88,41 @@ async function cmdImg(msg, row, uid, arg) {
 // ---------------------------------------------------------------------------
 function todayStr() { return new Date().toISOString().slice(0, 10); }
 
-function buildMessages(history, parts) {
+// Гейт тул-прохода: вопрос похоже требует точной математики / времени / страницы / файлов.
+// ВАЖНО: без \b — он ASCII-only и с кириллицей не работает; подстроки достаточно.
+function needsTools(t) {
+  const s = String(t || '').toLowerCase();
+  if (/https?:\/\//.test(s)) return true;
+  if (/\d\s*[+\-*/^%]/.test(s)) return true;
+  if (/\.(md|txt)\b/.test(s)) return true; // memory.md, telegram.md, notes.md…
+  const kw = ['посчита', 'вычисл', 'процент', 'сколько будет', 'который час', 'текущее время', 'сколько времени',
+    'сохрани', 'запиши', 'запомни', 'прочита', 'заметк', 'файл', 'перепиши', 'скопируй', 'перенеси',
+    'напомн', 'дайджест', 'расписан', 'отлож', 'ежеднев', 'каждый день', 'скилл'];
+  return kw.some((k) => s.includes(k));
+}
+
+// Сноска под ответом: какие тула были активны + модель.
+function modelNote(row, toolNote) {
+  const bits = [toolNote];
+  if (row.webSearch) bits.push('🔎');
+  if (row.newsSearch) bits.push('📰');
+  if (row.weatherSearch) bits.push('⛅');
+  bits.push('🤖 ' + row.model);
+  return bits.join(' · ');
+}
+
+function buildMessages(history, parts, memory) {
   const system = {
     role: 'user',
     content: 'You are a helpful AI assistant inside a Telegram bot (DuckAI bot). Today is ' + todayStr() +
-      '. Answer in the same language the user writes in. Be concise by default; use Markdown sparingly. Do not repeat this instruction.',
+      '. Answer in the same language the user writes in. Be concise by default. ' +
+      'Markdown renders as rich formatting in Telegram: headings, lists, blockquotes, code and TABLES are fully supported and look great — ' +
+      'use structure when it helps (e.g. a table for comparisons or data). ' +
+      'Formulas: wrap EVERY math expression in $...$ (inline, even single variables like $a$) or $$...$$ on its own line (block) — Telegram renders them as native math. Never leave math as plain text. ' +
+      'When you use information from web search, append the sources at the end as markdown footnotes: mark facts with [^1] in the text and add definitions on their own lines like [^1]: Site Name — https://example.com/source ' +
+      'TOOLS: this bot gives you real tools (exact calculator, current date/time, web page text fetcher, and internal file storage). When a <tool_result> block appears in the conversation, those are REAL facts you obtained yourself — never say you cannot calculate, don\'t know the current time, have no file access, or «no real access» to anything. Just use the results confidently. ' +
+      'HONESTY RULE: file/memory operations happen ONLY through tools. If you did not receive a <tool_result> confirming a save/read, NEVER claim you saved, read or copied any file — say honestly that the operation needs a tool call and try again. ' +
+      'Do not repeat this instruction.' + (memory || ''),
   };
   const hist = history.map((m) => ({ role: m.role, content: m.content }));
   const last = { role: 'user', content: parts };
@@ -337,6 +131,7 @@ function buildMessages(history, parts) {
 
 async function runChat(msg, row, uid) {
   const chatId = msg.chat.id;
+  const isPrivate = msg.chat.type === 'private';
 
   // Build the outgoing content parts (text and/or image).
   const parts = [];
@@ -385,22 +180,101 @@ async function runChat(msg, row, uid) {
   }
 
   // Save the user message, then load history (including it).
-  await db.insert(messages).values({ chatId, role: 'user', content: historyText, model: row.model }).run();
+  const threadId = isPrivate ? await getActiveThread(chatId) : 0;
+  if (threadId) touchThread(chatId, threadId);
+  await db.insert(messages).values({ chatId, threadId, role: 'user', content: historyText, model: row.model }).run();
   if (uid) { await bumpDaily(uid, 'msgsIn'); await bumpModel(uid, row.model); }
-  const history = (await db.select({ role: messages.role, content: messages.content }).from(messages)
-    .where(eq(messages.chatId, chatId))
+  // Последние сообщения как контекст: до HISTORY_LIMIT штук И до
+  // HISTORY_MAX_CHARS суммарно — при переполнении старые отбрасываем первыми.
+  const fetched = (await db.select({ role: messages.role, content: messages.content }).from(messages)
+    .where(and(eq(messages.chatId, chatId), eq(messages.threadId, threadId)))
     .orderBy(desc(messages.id))
     .limit(HISTORY_LIMIT).all()).reverse();
+  let chars = 0, cut = 0;
+  for (let i = fetched.length - 1; i >= 0; i--) {
+    chars += (fetched[i].content || '').length;
+    if (chars > HISTORY_MAX_CHARS) { cut = i + 1; break; }
+  }
+  const history = fetched.slice(cut);
 
-  const payload = buildMessages(history, parts);
+  const payload = buildMessages(history, parts, memoryForPrompt(await getMemory(chatId)));
 
-  const reply = new StreamReply(chatId);
+  const reply = new StreamReply(chatId, isPrivate);
+  reply.beginThinking(); // «Mira thinking» — шеймер в живом черновике до первого токена
+  reply.setButtons([[{ text: '🏠 В меню', callback: 'menu:new' }]]); // меню НОВЫМ сообщением, ответ не трогаем
   try {
+    // ── Тул-гейт: ReAct-луп (тихие раунды с инструментами, до 3), потом стриминг-финал ──
+    let workPayload = payload;
+    let toolNote = '';
+    let toolsUsed = false;
+    if (isPrivate && needsTools(caption)) {
+      try {
+        const memPrompt = memoryForPrompt(await getMemory(chatId));
+        // БЕЗ истории: старые отказы модели в треде якорят её сильнее инструкций —
+        // тихий проход видит только spec + последний запрос юзера.
+        let roundPayload = buildMessages([], parts, memPrompt + toolsSpec())
+          .concat([{ role: 'user', content: 'TOOL PROTOCOL (final instruction): all tools WORK in this chat right now, file storage included. If you need a tool, reply ONLY with the JSON object {"tool":"...","args":{...}} — no words, no fences. If no tool is needed, reply ONLY {"answer":true}.' }]);
+        for (let round = 0; round < 3; round++) {
+          const silent = await duckChat({
+            model: row.model, effort: 'none', webSearch: false,
+            messages: roundPayload, fetchFn: sdkFetch, store: duckStore, stats: makeDuckStats(),
+          });
+          const silentText = typeof silent === 'string' ? silent : (silent && silent.text) || '';
+          const call = parseToolCall(silentText);
+          console.warn('[tools] round', round, ':', call ? (call.tool || 'answer') : 'null', '|', silentText.slice(0, 100).replace(/\n/g, ' '));
+          if (call && call.tool) {
+            const result = await runTool(call.tool, call.args, sdkFetch, { chatId, isPrivate });
+            toolsUsed = true;
+            toolNote = (toolNote ? toolNote + ' · ' : '') + '🔧 ' + call.tool + ' → ' + result.slice(0, 40).replace(/\n/g, ' ');
+            roundPayload = roundPayload.concat([{
+              role: 'user',
+              content: '<tool_result tool="' + call.tool + '">\n' + result.slice(0, 4000) + '\n</tool_result>' +
+                (round < 2 ? '\nIf you need another tool, reply with its JSON. If all operations are done, reply ONLY {"answer":true}.' : ''),
+            }]);
+            continue;
+          }
+          if (call && call.answer) {
+            // модель сказала «тулы не нужны» текстом — отрендерим его one-shot
+            if (call.text && toolsUsed === false && call.text.trim()) {
+              const note = modelNote(row, null);
+              await reply.finish(call.text, note);
+              await db.insert(messages).values({ chatId, threadId, role: 'assistant', content: cleanText(call.text).slice(0, 4000), model: row.model }).run();
+              if (uid) await bumpDaily(uid, 'msgsOut');
+              return;
+            }
+            break; // тулы отработали → стриминг-финал ниже
+          }
+          // call === null: модель ответила текстом
+          const plain = silentText.trim();
+          if (toolsUsed && plain) {
+            // финальный текст после тулов — one-shot рендер
+            const note = modelNote(row, toolNote);
+            await reply.finish(plain, note);
+            await db.insert(messages).values({ chatId, threadId, role: 'assistant', content: cleanText(plain).slice(0, 4000), model: row.model }).run();
+            if (uid) await bumpDaily(uid, 'msgsOut');
+            return;
+          }
+          break; // без тулов — обычный стриминг (поведение как у всех обычных сообщений)
+        }
+        if (toolsUsed) {
+          // стриминг-финал: тулы разрешены, результаты в контексте, JSON-режим снят
+          workPayload = roundPayload.concat([{
+            role: 'user',
+            content: 'All tool operations are complete. Now answer the user normally in Russian (or their language) — no JSON. NEVER claim you lack file/tool access: everything above really happened.',
+          }]);
+        }
+      } catch (e) {
+        console.warn('[tools] loop failed:', e && e.message ? e.message : e);
+      }
+    }
+
     const out = await duckChat({
       model: row.model,
       effort: row.effort,
       webSearch: row.webSearch,
-      messages: payload,
+      newsSearch: row.newsSearch,
+      weatherSearch: row.weatherSearch,
+      messages: workPayload,
       fetchFn: sdkFetch,
       store: duckStore,
       stats: makeDuckStats(),
@@ -410,16 +284,23 @@ async function runChat(msg, row, uid) {
     // when the model invoked its GenerateImage tool ("нарисуй ..." in chat).
     const full = typeof out === 'string' ? out : (out && out.text) || '';
     const img = (out && typeof out === 'object' && out.image) ? out.image : null;
-    const note = row.webSearch ? '🔎 модель ' + row.model + ' (с веб-поиском)' : null;
-    await reply.finish(full, note);
+    const note = modelNote(row, toolNote);
+    // страховка: если модель всё же прислала служебный тег <topic> — срезаем
+    const fullClean = String(full).replace(/<topic>[^<]*<\/topic>\s*$/, '').trim();
+    await reply.finish(fullClean, note);
     if (img) {
       try {
-        await deliverImage(chatId, img, '🎨 ' + (cleanText(full) || 'Картинка готова'), uid);
+        await api.sendPhoto({
+          chat_id: chatId,
+          photo: new InputFile(b64ToBytes(img.b64), 'img.jpg', { type: 'image/jpeg' }),
+          caption: '🎨 ' + (cleanText(fullClean) || 'Картинка готова').slice(0, 800),
+        });
+        if (uid) await bumpDaily(uid, 'imgs');
       } catch (e) { console.error('[chat] image delivery failed:', e); }
     }
     if (uid) await bumpDaily(uid, 'msgsOut');
-    await db.insert(messages).values({ chatId, role: 'assistant', content: cleanText(full) || '(пустой ответ)', model: row.model }).run();
-    await pruneHistory(chatId);
+    await db.insert(messages).values({ chatId, threadId, role: 'assistant', content: cleanText(fullClean) || '(пустой ответ)', model: row.model }).run();
+    await pruneHistory(chatId, threadId);
   } catch (e) {
     console.error('[chat] failed:', e);
     if (uid) await bumpDaily(uid, 'errors');
@@ -428,18 +309,36 @@ async function runChat(msg, row, uid) {
 }
 
 // L2 store for duckai.js: the solved challenge token and frontend metadata
-// live in the `config` table, so they survive isolate restarts — the bot
-// bothers duck.ai's challenge endpoint far less often (fewer 418/429).
+// live in the `config` table, so they survive isolate restarts.
 const duckStore = {
   async get(key) {
-    const row = await db.select().from(config).where(eq(config.key, key)).get();
+    const row = await db.select().from(configTable).where(eq(configTable.key, key)).get();
     return row ? row.value : null;
   },
   async set(key, value) {
-    await db.delete(config).where(eq(config.key, key)).run();
-    if (value != null) await db.insert(config).values({ key, value }).run();
+    await db.delete(configTable).where(eq(configTable.key, key)).run();
+    if (value != null) await db.insert(configTable).values({ key, value }).run();
   },
 };
+
+// Настройка применена: карточка обновляется на месте + короткое подтверждение.
+async function confirmSetting(chatId, res) {
+  try {
+    if (!res || !res.ok) {
+      await api.sendMessage({
+        chat_id: chatId,
+        text: '🤔 ' + (res && res.error ? String(res.error).replace(/<[^>]+>/g, '') : 'Не понял, что менять.'),
+      });
+      return;
+    }
+    await refreshCardSilently(chatId, sdkFetch);
+    if (res.note) {
+      await api.sendMessage({ chat_id: chatId, text: '✅ ' + escHtml(res.note) });
+    }
+  } catch (e) {
+    console.warn('[settings] confirm failed:', e && e.description ? e.description : e);
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Entry point
@@ -455,7 +354,11 @@ export default async function (msg) {
   const isCommand = text.startsWith('/');
   if (!isPrivate && !isCommand) return;
 
-  // One-shot bot setup (registers /stats in the command menu after deploys).
+  // Сервисные сообщения топиков (если у юзера в клиенте включены темы) —
+  // регистрировать нечего, просто молча пропускаем, чтобы не сыпать «не понимаю».
+  if (msg.forum_topic_created || msg.forum_topic_edited) return;
+
+  // One-shot bot setup (refreshes the command menu after deploys).
   await maybeRunOneShotSetup();
 
   // Metrics: register the user and how they arrived (deep-link /start payload
@@ -473,53 +376,116 @@ export default async function (msg) {
 
   const row = await getChatRow(chatId);
 
-  // Reply-keyboard menu buttons arrive as plain text messages.
-  if (isPrivate && msg.text) {
-    if (text === '🤖 Модели') { await cmdModels(chatId, row.model); return; }
-    if (text === '⚙️ Статус') { await cmdSettings(chatId); return; }
-    if (text.startsWith('🌐 Поиск')) { await cmdWeb(chatId, row); return; }
-    if (text.startsWith('🧠 Размышления')) { await cmdEffort(chatId, row, ''); return; }
-    if (text === '🧹 Очистить историю') { await cmdReset(chatId, row); return; }
+  // Legacy reply-keyboard buttons (pre-card era) arrive as plain text.
+  // Show the rich card once and drop the stale keyboard.
+  if (isPrivate && msg.text && (
+    text === '🤖 Модели' || text === '⚙️ Статус' || text === '🧹 Очистить историю' ||
+    text.startsWith('🌐 Поиск') || text.startsWith('🧠 Размышления')
+  )) {
+    await api.sendMessage({
+      chat_id: chatId,
+      text: '⚙️ Кнопки переехали в карточку — показываю.',
+      reply_markup: REMOVE_KEYBOARD,
+    });
+    const c = await startCard();
+    await sendCard(chatId, c.html, c.rows, { media: c.media });
+    return;
   }
 
   if (isCommand) {
     const m = text.match(/^\/([a-zA-Z_]+)(@[A-Za-z0-9_]+)?\s*([\s\S]*)$/);
     const cmd = m ? m[1].toLowerCase() : '';
     const arg = m ? m[3].trim() : '';
-    switch (cmd) {
-      case 'start':
-        await api.sendMessage({ chat_id: chatId, text: START, reply_markup: mainKeyboard(row) });
-        break;
-      case 'help':
-        await api.sendMessage({ chat_id: chatId, text: HELP, parse_mode: 'HTML', reply_markup: mainKeyboard(row) });
-        break;
-      case 'img':
-        await cmdImg(msg, row, uid, arg);
-        break;
-      case 'models':
-        await cmdModels(chatId, row.model);
-        break;
-      case 'model':
-        await cmdModel(chatId, row, arg);
-        break;
-      case 'effort':
-        await cmdEffort(chatId, row, arg);
-        break;
-      case 'web':
-        await cmdWeb(chatId, row);
-        break;
-      case 'reset':
-        await cmdReset(chatId, row);
-        break;
-      case 'settings':
-        await cmdSettings(chatId);
-        break;
-      case 'stats':
-        await cmdStats(chatId, msg.from);
-        break;
-      default:
-        await api.sendMessage({ chat_id: chatId, text: 'Не знаю такую команду — /help' });
+    if (cmd === 'start') {
+      await setAwaitImg(chatId, false);
+      const c = await startCard();
+      // ВАЖНО: без reply_markup — remove_keyboard на rich-сообщении делает его
+      // неотредактируемым («message can't be edited»), и морфинг карточки умирает.
+      await sendCard(chatId, c.html, c.rows, { media: c.media });
+      return;
     }
+    if (cmd === 'stats') {
+      await cmdStats(chatId, msg.from);
+      return;
+    }
+    // /tick — внешний будильник: cron (VPS) шлёт его от владельца. Админ пинает
+    // ВСЕ созревшие задачи бота (до 3 за тик — догонят следующие), остальные —
+    // только свои. Пропущенные запуски догоняются при любом тике (catch-up).
+    if (cmd === 'tick') {
+      const admin = await isAdmin(msg.from && msg.from.id).catch(() => false);
+      const res = await runDueTasks(admin ? undefined : chatId);
+      await api.sendMessage({
+        chat_id: chatId,
+        text: admin
+          ? '⏱ Тик выполнен: задач — ' + res.ran + (res.left ? ', в очереди ещё ' + res.left : '')
+          : '⏱ Тик: твоих созревших задач — ' + res.ran,
+      });
+      return;
+    }
+    // /skills — карточка скиллов (морфится в карточку-меню на месте).
+    if (cmd === 'skills') {
+      const list = await listTasksSafe(chatId);
+      const c = skillsCard(list);
+      await editOrResend(chatId, c.html, c.rows, { media: c.media });
+      return;
+    }
+    // /help, /img, /settings удалены: всё живёт кнопками карточки.
+    await setAwaitImg(chatId, false);
+    await api.sendMessage({ chat_id: chatId, text: 'Такой команды нет — просто напиши вопрос текстом или нажми /start 🙃' });
+    return;
+  }
+
+  // Plain-text settings (private chats, exact-match only): "claude",
+  // "поиск выкл", "размышления низкий", "очистить историю".
+  if (isPrivate && msg.text && !isCommand) {
+    const applied = await applyTextSetting(chatId, row, text, sdkFetch);
+    if (applied) {
+      await setAwaitImg(chatId, false); // фраза настройки выводит из режима рисования
+      await confirmSetting(chatId, applied.res);
+      return;
+    }
+    // Режим «🎨 Нарисовать»: следующий текст = промпт картинки.
+    // Промпт-сообщение юзера стираем — он переедет сноской под готовое изображение.
+    if (await isAwaitImg(chatId)) {
+      await setAwaitImg(chatId, false);
+      try { await api.deleteMessage({ chat_id: chatId, message_id: msg.message_id }); } catch (e) {}
+      await runImg(chatId, row, uid, text);
+      return;
+    }
+  }
+
+  // 🌤 Виджеты по триггерам: «погода в …» → виджет погоды, «курс доллара» → курсы, «таймер 5 минут» → таймер.
+  // Прод-ограничение Telegram: виджеты работают только в личке с ботом — в группах не перехватываем.
+  if (isPrivate && msg.text && !isCommand) {
+    const wid = routeWidget(text);
+    if (wid) {
+      if (uid) { try { await bumpDaily(uid, 'msgsIn'); } catch (e) { /* метрики не ломают ход */ } }
+      return runWidgetTrigger(wid, chatId, sdkFetch);
+    }
+  }
+
+  // 📎 Документы: .md/.txt → файл с СОСВОИМ ИМЕНЕМ (memory.md = долговременная память)
+  if (isPrivate && msg.document) {
+    const d = msg.document;
+    const name = String(d.file_name || '');
+    if (/\.(md|txt|markdown)$/i.test(name) && (d.file_size || 0) < 200 * 1024) {
+      try {
+        const bytes = await api.getFileContent(d.file_id);
+        const content = new TextDecoder().decode(bytes);
+        const res = await saveChatFile(chatId, name, content);
+        if (!res.ok) {
+          await api.sendMessage({ chat_id: chatId, text: '⚠️ ' + res.error });
+        } else if (res.where === 'memory.md') {
+          await api.sendMessage({ chat_id: chatId, text: '🧠 Это memory.md — долговременная память, теперь помню (' + content.length + ' символов).' });
+        } else {
+          await api.sendMessage({ chat_id: chatId, text: '📁 Файл «' + res.where + '» сохранён (' + content.length + ' символов). Скажи «прочитай ' + res.where + '» — использую.' });
+        }
+      } catch (e) {
+        await api.sendMessage({ chat_id: chatId, text: '⚠️ Не смог прочитать файл: ' + escHtml(friendlyError(e)) });
+      }
+      return;
+    }
+    await api.sendMessage({ chat_id: chatId, text: '📎 Пока принимаю только .md/.txt до 200 КБ.' });
     return;
   }
 

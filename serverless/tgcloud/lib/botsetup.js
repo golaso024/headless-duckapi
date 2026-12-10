@@ -32,17 +32,11 @@ const DESCRIPTION = 'AI-бот на движке duck.ai — бесплатны�
 
 const SHORT_DESCRIPTION = 'AI-чат с GPT, Claude и Mistral: стриминг, веб-поиск, понимание фото. Бесплатно, на движке duck.ai.';
 
+// Одна команда в меню: всё остальное — кнопки богатой карточки /start
+// (меню ⇄ рисование ⇄ настройки морфятся на месте). /stats работает
+// скрыто для владельца, но в меню не публикуется.
 const COMMANDS = [
-  { command: 'start', description: 'Запустить бота и показать меню' },
-  { command: 'help', description: 'Что умеет бот' },
-  { command: 'img', description: 'Нарисовать картинку: /img <описание>' },
-  { command: 'models', description: 'Выбрать модель (кнопками)' },
-  { command: 'model', description: 'Модель текстом, напр. /model claude' },
-  { command: 'effort', description: 'Размышления: none / low / medium' },
-  { command: 'web', description: 'Веб-поиск вкл/выкл' },
-  { command: 'reset', description: 'Очистить историю диалога' },
-  { command: 'settings', description: 'Текущие настройки' },
-  { command: 'stats', description: 'Статистика бота (для владельца)' },
+  { command: 'start', description: 'Запустить бота' },
 ];
 
 async function step(name, fn) {

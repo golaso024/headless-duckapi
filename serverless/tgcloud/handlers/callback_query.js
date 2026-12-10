@@ -1,182 +1,272 @@
-// Inline keyboard callbacks:
-//   model:<id>     — model picker (radio list)
-//   model:close    — close the model picker
-//   effort:<v>     — effort radio picker (none | low | medium)
-//   effort:close   — close the effort picker
-//   settings:*     — quick actions on the /settings screen
-//                    (models, effort, web toggle, reset, close)
-import { api, db, fetch as sdkFetch } from 'sdk';
-import { eq } from 'sdk/db';
-import { chats, messages } from '../schema.js';
-import { escHtml } from '../lib/reply.js';
-import {
-  getChatRow, listModels, modelName, modelsInline, effortInline, renderSettings,
-  refreshReplyKeyboard, EFFORTS, EFFORT_LABELS,
-} from '../lib/settings.js';
+// Inline keyboard callbacks: навигация карточки (меню ⇄ рисование ⇄ настройки)
+// и переключатели настроек. Всё редактирует карточку НА МЕСТЕ (rich), без новых
+// сообщений. Настройки — только в личном чате; в группах кнопки вежливо отклоняем.
+import { api, InputFile } from 'sdk';
+import { editOrResend, sendCard } from '../lib/rich.js';
+import { startCard, imgPromptCard, threadsCard, skillsCard, presetsCard, IMG_EXAMPLES } from '../lib/cards.js';
+import { settingsHtml, setSetting, getChatRow, modelName, EFFORTS, EFFORT_LABELS } from '../lib/settings.js';
+import { runImg, setAwaitImg } from '../lib/imgflow.js';
+import { getMemory } from '../lib/memory.js';
+import { filesList } from '../lib/tools.js';
+import { listThreads, createThread, deleteThread, getActiveThread, setActiveThread } from '../lib/threads.js';
+import { listTasks, setTaskEnabled, deleteTask, createTask, PRESETS, runTask } from '../lib/scheduler.js';
 import { touchUser, bumpDaily } from '../lib/metrics.js';
 
-async function answer(cq, text) {
-  const params = { callback_query_id: cq.id };
-  if (text) params.text = text;
-  try { await api.answerCallbackQuery(params); } catch (e) { /* expired */ }
-}
-
-function inlineMsg(cq) {
-  return cq.message && cq.message.chat ? cq : null;
-}
-
-// ---------------------------------------------------------------------------
-// model:<id> / model:close
-// ---------------------------------------------------------------------------
-async function onModel(cq, modelId) {
-  const msg = inlineMsg(cq);
-  if (!msg) return answer(cq, 'Нет чата 🤷');
-  const chatId = msg.message.chat.id;
-
-  if (modelId === 'close') {
-    try { await api.deleteMessage({ chat_id: chatId, message_id: msg.message.message_id }); } catch (e) {}
-    return answer(cq);
-  }
-
-  const row = await getChatRow(chatId);
-  await db.update(chats).set({ model: modelId }).where(eq(chats.chatId, chatId)).run();
-  await answer(cq, 'Модель: ' + modelName(modelId));
-  await refreshReplyKeyboard(chatId, Object.assign({}, row, { model: modelId }));
-
-  // Re-render the radio list with the new check-mark.
-  let models = [];
-  try { models = await listModels(sdkFetch); } catch (e) { /* keyboard stays as is */ }
-  if (models.length > 0) {
-    try {
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: msg.message.message_id,
-        text: '🤖 Модель: <b>' + escHtml(modelName(modelId, models)) + '</b>\nМожно поменять (🔒 — Plus/Pro):',
-        parse_mode: 'HTML',
-        reply_markup: modelsInline(models, modelId),
-      });
-    } catch (e) { /* message is not modified etc. */ }
-  }
-}
-
-// ---------------------------------------------------------------------------
-// effort:<v> / effort:close
-// ---------------------------------------------------------------------------
-async function onEffort(cq, v) {
-  const msg = inlineMsg(cq);
-  if (!msg) return answer(cq, 'Нет чата 🤷');
-  const chatId = msg.message.chat.id;
-
-  if (v === 'close') {
-    try { await api.deleteMessage({ chat_id: chatId, message_id: msg.message.message_id }); } catch (e) {}
-    return answer(cq);
-  }
-  if (!EFFORTS.includes(v)) return answer(cq);
-
-  const row = await getChatRow(chatId);
-  await db.update(chats).set({ effort: v }).where(eq(chats.chatId, chatId)).run();
-  const updated = Object.assign({}, row, { effort: v });
-  await answer(cq, '🧠 Размышления: ' + EFFORT_LABELS[v]);
-  await refreshReplyKeyboard(chatId, updated);
-  try {
-    await api.editMessageText({
-      chat_id: chatId,
-      message_id: msg.message.message_id,
-      text: '🧠 <b>Размышления: ' + EFFORT_LABELS[v] + '</b>\nВыбери уровень:',
-      parse_mode: 'HTML',
-      reply_markup: effortInline(v),
-    });
-  } catch (e) { /* not modified */ }
-}
-
-// ---------------------------------------------------------------------------
-// settings:* — quick actions on the /settings screen
-// ---------------------------------------------------------------------------
-async function onSettings(cq, action) {
-  const msg = inlineMsg(cq);
-  if (!msg) return answer(cq, 'Нет чата 🤷');
-  const chatId = msg.message.chat.id;
-  const mid = msg.message.message_id;
-
-  if (action === 'close') {
-    try { await api.deleteMessage({ chat_id: chatId, message_id: mid }); } catch (e) {}
-    return answer(cq);
-  }
-
-  if (action === 'models') {
-    await answer(cq);
-    const row = await getChatRow(chatId);
-    let models = [];
-    try { models = await listModels(sdkFetch); } catch (e) { /* fallback inside */ }
-    try {
-      await api.editMessageText({
-        chat_id: chatId, message_id: mid,
-        text: '🤖 Выбери модель (🔒 — тариф duck.ai Plus/Pro):',
-        reply_markup: modelsInline(models, row.model),
-      });
-    } catch (e) { /* not modified */ }
-    return;
-  }
-
-  if (action === 'effort') {
-    await answer(cq);
-    const row = await getChatRow(chatId);
-    try {
-      await api.editMessageText({
-        chat_id: chatId, message_id: mid,
-        text: '🧠 <b>Размышления: ' + (EFFORT_LABELS[row.effort] || row.effort) + '</b>\nВыбери уровень:',
-        parse_mode: 'HTML',
-        reply_markup: effortInline(row.effort),
-      });
-    } catch (e) { /* not modified */ }
-    return;
-  }
-
-  if (action === 'web') {
-    const row = await getChatRow(chatId);
-    const next = !row.webSearch;
-    await db.update(chats).set({ webSearch: next }).where(eq(chats.chatId, chatId)).run();
-    const updated = Object.assign({}, row, { webSearch: next });
-    await answer(cq, '🌐 Веб-поиск: ' + (next ? 'вкл' : 'выкл'));
-    await refreshReplyKeyboard(chatId, updated);
-    // Re-render the settings screen in place (model label without live fetch).
-    const s = await renderSettings(chatId, null);
-    try {
-      await api.editMessageText({ chat_id: chatId, message_id: mid, text: s.text, parse_mode: 'HTML', reply_markup: s.keyboard });
-    } catch (e) { /* not modified */ }
-    return;
-  }
-
-  if (action === 'reset') {
-    const row = await getChatRow(chatId);
-    await db.delete(messages).where(eq(messages.chatId, chatId)).run();
-    await answer(cq, '🧹 История очищена');
-    const s = await renderSettings(chatId, null);
-    try {
-      await api.editMessageText({ chat_id: chatId, message_id: mid, text: s.text, parse_mode: 'HTML', reply_markup: s.keyboard });
-    } catch (e) { /* not modified */ }
-    return;
-  }
-
-  await answer(cq);
-}
-
-// ---------------------------------------------------------------------------
 export default async function (cq) {
   if (!cq || !cq.id) return;
-  const data = cq.data || '';
+  const answer = (text) => api.answerCallbackQuery({
+    callback_query_id: cq.id, text: text || undefined, show_alert: false,
+  }).catch(() => { /* expired callback — fine */ });
 
-  // Metrics: button presses per user.
+  const data = String(cq.data || '');
+  const chat = cq.message && cq.message.chat;
+  if (!chat) return answer();
+  const chatId = chat.id;
+  const isPrivate = chat.type === 'private';
+
+  // метрики кликов (никогда не ломаем поток)
+  let uid = null;
   try {
-    if (cq.from) {
-      await touchUser(cq.from);
-      await bumpDaily(cq.from.id, 'clicks');
+    uid = cq.from ? await touchUser(cq.from, {}) : null;
+    if (uid) await bumpDaily(uid, 'clicks');
+  } catch (e) { /* — */ }
+
+  try {
+    // ── навигация (везде media: карточка несёт медиа-блок и морфит его) ──
+    if (data === 'nav:home') {
+      await setAwaitImg(chatId, false);
+      const c = await startCard();
+      await editOrResend(chatId, c.html, c.rows, { media: c.media });
+      return answer();
     }
-  } catch (e) { /* metrics must never break the bot */ }
+    if (data === 'settings:open') {
+      await setAwaitImg(chatId, false);
+      const s = await settingsHtml(chatId, null);
+      await editOrResend(chatId, s.html, s.rows, { media: s.media });
+      return answer();
+    }
+    if (data === 'img:new') {
+      await setAwaitImg(chatId, true);
+      const c = imgPromptCard();
+      await editOrResend(chatId, c.html, c.rows, { media: c.media });
+      return answer('Напиши описание картинки 👇');
+    }
 
-  if (data.startsWith('model:')) return onModel(cq, data.slice('model:'.length));
-  if (data.startsWith('effort:')) return onEffort(cq, data.slice('effort:'.length));
-  if (data.startsWith('settings:')) return onSettings(cq, data.slice('settings:'.length));
+    // 📎 скачать memory.md документом
+    if (data === 'mem:download') {
+      const mem = await getMemory(chatId);
+      if (!mem.trim()) return answer('📝 Память пуста — загрузи .md или попроси бота запомнить');
+      const bytes = new TextEncoder().encode(mem);
+      await api.sendDocument({
+        chat_id: chatId,
+        document: new InputFile(bytes, 'memory.md', { type: 'text/markdown' }),
+      });
+      return answer('Отправил 📎');
+    }
 
-  await answer(cq);
+    // 📁 скачать файлы чата (до 5 документами)
+    if (data === 'files:send') {
+      const files = await filesList(chatId);
+      const names = Object.keys(files).slice(0, 5);
+      if (!names.length) return answer('📁 Файлов пока нет — попроси бота что-нибудь сохранить');
+      for (const n of names) {
+        const bytes = new TextEncoder().encode(files[n].content);
+        await api.sendDocument({
+          chat_id: chatId,
+          document: new InputFile(bytes, n, { type: 'text/markdown' }),
+        }).catch(() => {});
+      }
+      return answer('Отправил ' + names.length + ' 📎');
+    }
+
+    // 🏠 меню НОВЫМ сообщением (кнопка на ответах ИИ — ответ не трогаем)
+    if (data === 'menu:new') {
+      await setAwaitImg(chatId, false);
+      const c = await startCard();
+      await sendCard(chatId, c.html, c.rows, { media: c.media });
+      return answer();
+    }
+
+    // ── 💬 Чаты (виртуальные треды): список/свитч/создание/удаление ──
+    if (data === 'threads:open') {
+      await setAwaitImg(chatId, false);
+      const list = await listThreads(chatId);
+      const active = await getActiveThread(chatId);
+      const c = threadsCard(list, active);
+      await editOrResend(chatId, c.html, c.rows, { media: c.media });
+      return answer();
+    }
+    const thS = data.match(/^th:switch:(\d+)$/);
+    if (thS) {
+      await setActiveThread(chatId, Number(thS[1]));
+      const c = await startCard();
+      await editOrResend(chatId, c.html, c.rows, { media: c.media });
+      return answer('💬 Переключил чат');
+    }
+    if (data === 'th:new') {
+      const list = await listThreads(chatId);
+      const id = await createThread(chatId, 'Чат ' + (list.length + 1));
+      await setActiveThread(chatId, id);
+      const c = await startCard();
+      await editOrResend(chatId, c.html, c.rows, { media: c.media });
+      return answer('🆕 Чат создан и включён');
+    }
+    if (data === 'th:del') {
+      const active = await getActiveThread(chatId);
+      const ok = await deleteThread(chatId, active);
+      const c = await startCard();
+      await editOrResend(chatId, c.html, c.rows, { media: c.media });
+      return answer(ok ? '🗑 Чат и его история удалены' : '«Общий» чат не удаляется');
+    }
+
+    // ── генерация по примеру ──
+    const ex = data.match(/^img:ex:(\d+)$/);
+    if (ex) {
+      await setAwaitImg(chatId, false);
+      const sample = IMG_EXAMPLES[Number(ex[1])];
+      if (!sample) return answer('Пример не найден — опиши своими словами');
+      const row = await getChatRow(chatId);
+      await runImg(chatId, row, uid, sample.prompt);
+      return answer('Рисую…');
+    }
+
+    // ── настройки кнопками (только личный чат) ──
+    if (data.startsWith('set:')) {
+      if (!isPrivate) return answer('⚙️ Настройки меняются в личном чате с ботом');
+      const row = await getChatRow(chatId);
+
+      const sm = data.match(/^set:model:(.+)$/);
+      if (sm) {
+        const res = await setSetting(chatId, row, 'model', sm[1], null);
+        if (!res.ok) return answer(res.error ? String(res.error).replace(/<[^>]+>/g, '') : 'Не вышло');
+        const s = await settingsHtml(chatId, null);
+        await editOrResend(chatId, s.html, s.rows, { media: s.media });
+        return answer('✅ ' + res.note);
+      }
+      // «слайдер» размышлений: set:effort (цикл) или set:effort:<value> (прямой выбор сегмента)
+      const se = data.match(/^set:effort(?::([a-z]+))?$/);
+      if (se) {
+        let next;
+        if (se[1] && EFFORTS.includes(se[1])) next = se[1];
+        else {
+          const i = EFFORTS.indexOf(row.effort);
+          next = EFFORTS[(i + 1) % EFFORTS.length] || 'low';
+        }
+        await setSetting(chatId, row, 'effort', next, null);
+        const s = await settingsHtml(chatId, null);
+        await editOrResend(chatId, s.html, s.rows, { media: s.media });
+        return answer('🧠 Размышления: ' + (EFFORT_LABELS[next] || next));
+      }
+      if (data === 'set:web') {
+        const res = await setSetting(chatId, row, 'web', row.webSearch ? 'off' : 'on', null);
+        const s = await settingsHtml(chatId, null);
+        await editOrResend(chatId, s.html, s.rows, { media: s.media });
+        return answer(res.ok ? '🌐 Веб-поиск: ' + (row.webSearch ? 'выкл' : 'вкл') : 'Не вышло');
+      }
+      if (data === 'set:news') {
+        const res = await setSetting(chatId, row, 'news', row.newsSearch ? 'off' : 'on', null);
+        const s = await settingsHtml(chatId, null);
+        await editOrResend(chatId, s.html, s.rows, { media: s.media });
+        return answer(res.ok ? '📰 Новости: ' + (row.newsSearch ? 'выкл' : 'вкл') : 'Не вышло');
+      }
+      if (data === 'set:weather') {
+        const res = await setSetting(chatId, row, 'weather', row.weatherSearch ? 'off' : 'on', null);
+        const s = await settingsHtml(chatId, null);
+        await editOrResend(chatId, s.html, s.rows, { media: s.media });
+        return answer(res.ok ? '⛅ Погода: ' + (row.weatherSearch ? 'выкл' : 'вкл') : 'Не вышло');
+      }
+      if (data === 'set:reset') {
+        await setSetting(chatId, row, 'reset', '', null);
+        const s = await settingsHtml(chatId, null);
+        await editOrResend(chatId, s.html, s.rows, { media: s.media });
+        return answer('🧹 История очищена');
+      }
+      return answer();
+    }
+
+    // ── 🧩 Скиллы: карточка, пресеты, вкл/выкл/удаление задач (личный чат) ──
+    if (data === 'sk:open' || data.startsWith('sk:') || data.startsWith('task:')) {
+      if (!isPrivate) return answer('🧩 Скиллы настраиваются в личном чате с ботом');
+      await setAwaitImg(chatId, false);
+
+      const renderSkills = async () => {
+        const list = await listTasks(chatId);
+        const c = skillsCard(list);
+        await editOrResend(chatId, c.html, c.rows, { media: c.media });
+      };
+
+      if (data === 'sk:open') {
+        await renderSkills();
+        return answer();
+      }
+      // 🧩 на дайджесте/ответе — карточка скиллов НОВЫМ сообщением:
+      // дайджест не является живой карточкой, морфить там нечего.
+      if (data === 'sk:new') {
+        await setAwaitImg(chatId, false);
+        const list = await listTasks(chatId);
+        const c = skillsCard(list);
+        await sendCard(chatId, c.html, c.rows, { media: c.media });
+        return answer();
+      }
+      if (data === 'sk:presets') {
+        const c = presetsCard();
+        await editOrResend(chatId, c.html, c.rows, { media: c.media });
+        return answer();
+      }
+      const pr = data.match(/^sk:preset:(digest|news)$/);
+      if (pr) {
+        const p = PRESETS[pr[1]];
+        const res = await createTask(chatId, {
+          emoji: p.emoji, title: p.title, prompt: p.prompt,
+          schedule: 'daily', hour: p.hour, flags: p.flags,
+        });
+        if (!res.ok) return answer('⚠️ ' + res.error);
+        await renderSkills();
+        return answer('✅ «' + p.title + '» — каждый день в ' + String(p.hour).padStart(2, '0') + ':00 МСК');
+      }
+      const tg = data.match(/^task:tgl:(\d+)$/);
+      if (tg) {
+        const list = await listTasks(chatId);
+        const t = list.find((x) => x.id === Number(tg[1]));
+        if (!t) return answer('Задача не найдена');
+        await setTaskEnabled(chatId, t.id, !t.enabled);
+        await renderSkills();
+        return answer((!t.enabled ? '▶️ Включено' : '⏸ Выключено') + ' — «' + t.title + '»');
+      }
+      const td = data.match(/^task:del:(\d+)$/);
+      if (td) {
+        await deleteTask(chatId, Number(td[1]));
+        await renderSkills();
+        return answer('🗑 Задача удалена');
+      }
+      const toff = data.match(/^task:off:(\d+)$/); // кнопка ⏸ на самом дайджесте
+      if (toff) {
+        await setTaskEnabled(chatId, Number(toff[1]), false);
+        return answer('⏸ Задача выключена — включить в 🧩 Скиллах');
+      }
+      // 🔄 ручной пуск: результат придёт отдельным сообщением, расписание
+      // задачи не трогаем (once-задача всё равно сработает в свой срок)
+      const trun = data.match(/^task:run:(\d+)$/);
+      if (trun) {
+        const list = await listTasks(chatId);
+        const t = list.find((x) => x.id === Number(trun[1]));
+        if (!t) return answer('Задача не найдена');
+        await answer('🏃 Запускаю «' + t.title + '» — результат придёт отдельным сообщением');
+        try {
+          await runTask(t);
+        } catch (e) {
+          console.warn('[cb] task:run failed #' + t.id + ':', e && e.message ? e.message : e);
+          await api.sendMessage({ chat_id: chatId, text: '⚠️ Не вышло запустить задачу — глянь логи или попробуй позже.' }).catch(() => {});
+        }
+        return;
+      }
+      return answer();
+    }
+
+    // ── легаси-кнопки из старых сообщений (модель:…, settings:…) ──
+    return answer('Кнопки переехали в карточку — нажми /start');
+  } catch (e) {
+    console.error('[callback]', data, e && e.stack ? e.stack.slice(0, 500) : (e && e.description) || e);
+    return answer('⚠️ Не прошло — попробуй ещё раз');
+  }
 }

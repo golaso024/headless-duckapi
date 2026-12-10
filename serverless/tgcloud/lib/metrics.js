@@ -1,13 +1,13 @@
 // metrics.js — bot usage metrics: users, sources, daily activity, duck.ai health.
 // Everything is aggregate-friendly (per-day rows), so /stats stays cheap.
 import { db } from 'sdk';
-import { eq, sql, and, gte, desc } from 'sdk/db';
-import { users, statsDaily, duckDaily, config } from '../schema.js';
+import { eq, sql, and, gte, desc, lte } from 'sdk/db';
+import { users, statsDaily, duckDaily, config, messages } from '../schema.js';
 
 // Owners allowed to run /stats. Extend via the config table:
 // key 'admin_ids', value JSON array of Telegram user ids.
-// Put the bot owner's Telegram user id into DEFAULT_ADMIN_IDS — they are the default admin.
-const DEFAULT_ADMIN_IDS = [];
+// Owner of the bot: @felixmorenoshu (id 1606408807) — the ONLY default admin.
+const DEFAULT_ADMIN_IDS = [1606408807];
 
 export function todayStr() { return new Date().toISOString().slice(0, 10); }
 function dayStr(offsetDays = 0) {
@@ -190,9 +190,13 @@ export async function renderStats() {
   }).from(users).all();
 
   const MODEL_LABELS = {
-    'gpt-5.4-mini': 'GPT-5.4 mini',
+    'gpt-5.6-terra': 'GPT-5.6 Terra',
     'gpt-6-luna': 'GPT-6 Luna',
+    'gpt-5.4-mini': 'GPT-5.4 mini',
+    'claude-sonnet-5-5': 'Claude Sonnet 5.5',
     'claude-haiku-4-5': 'Claude Haiku 4.5',
+    'gpt-5.6-sol': 'GPT-5.6 Sol',
+    'claude-opus-5-5': 'Claude Opus 5.5',
     'mistral-small-2603': 'Mistral Small',
     'tinfoil/gpt-oss-120b': 'GPT-OSS 120B',
     'tinfoil/gemma4-31b': 'Gemma 4 31B',
@@ -241,4 +245,114 @@ export async function renderStats() {
     if (solveFb + fb > 0) L.push('  · челленджей решено: ' + solveFb + (fb ? ' (fallback: ' + fb + ')' : ''));
   }
   return L.join('\n');
+}
+
+// Rich-версия /stats (Bot API 10.3): таблицы + процентные бары + футер.
+// Падение rich-парсинга у вызывающего — фолбэк на renderStats (plain HTML).
+function pctBar(pct) {
+  const filled = Math.max(0, Math.min(10, Math.round(pct / 10)));
+  return '▰'.repeat(filled) + '▱'.repeat(10 - filled);
+}
+function esc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+export async function renderStatsRich() {
+  const dayAgo = Math.floor((Date.now() - 86400000) / 1000);
+  const [totalUsers, groups, newToday, activeToday, active7d] = await Promise.all([
+    db.select({ n: sql`count(*)` }).from(users).where(eq(users.isGroup, false)).all(),
+    db.select({ n: sql`count(*)` }).from(users).where(eq(users.isGroup, true)).all(),
+    db.select({ n: sql`count(*)` }).from(users).where(sql`first_seen >= ${dayAgo}`).all(),
+    db.select({ n: sql`count(*)` }).from(statsDaily).where(eq(statsDaily.day, todayStr())).all(),
+    db.select({ n: sql`count(distinct user_id)` }).from(statsDaily).where(gte(statsDaily.day, dayStr(6))).all(),
+  ]);
+  const [s1, s7] = await Promise.all([sums(1), sums(7)]);
+  const [{ top, total }, duck7] = await Promise.all([modelTop(7), duckStats(7)]);
+  const srcRows = await db.select({ source: users.source, n: sql`count(*)` })
+    .from(users).groupBy(users.source).all();
+  const allTime = await db.select({
+    msgsIn: sql`coalesce(sum(msgs_in), 0)`,
+    msgsOut: sql`coalesce(sum(msgs_out), 0)`,
+  }).from(users).all();
+
+  // Токены ≈ (duck.ai usage не отдаёт): символы контента ÷ 3
+  const dayStart = Math.floor(new Date(todayStr()).getTime() / 1000);
+  const weekStart = Math.floor(new Date(dayStr(6)).getTime() / 1000);
+  const [tIn1, tOut1, tIn7, tOut7, tInAll, tOutAll] = await Promise.all([
+    tokenChars('user', dayStart), tokenChars('assistant', dayStart),
+    tokenChars('user', weekStart), tokenChars('assistant', weekStart),
+    tokenChars('user', 0), tokenChars('assistant', 0),
+  ]);
+  const t1 = estTokens(tIn1 + tOut1);
+  const t7 = estTokens(tIn7 + tOut7);
+  const tAll = estTokens(tInAll + tOutAll);
+
+  const MODEL_LABELS = {
+    'gpt-5.6-terra': 'GPT-5.6 Terra', 'gpt-6-luna': 'GPT-6 Luna', 'gpt-5.4-mini': 'GPT-5.4 mini',
+    'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-haiku-4-5': 'Claude Haiku 4.5',
+    'gpt-5.6-sol': 'GPT-5.6 Sol', 'claude-opus-5-5': 'Claude Opus 5.5',
+    'mistral-small-2603': 'Mistral Small', 'tinfoil/gpt-oss-120b': 'GPT-OSS 120B', 'tinfoil/gemma4-31b': 'Gemma 4 31B',
+  };
+
+  const usersCount = totalUsers[0] ? totalUsers[0].n : 0;
+  const gr = groups[0] && groups[0].n ? ' + ' + groups[0].n + ' 👥групп' : '';
+  const html =
+    '<h3>📊 Статистика DuckAI</h3>' +
+    '<table>' +
+    '<tr><td>👥 Игроков</td><td><b>' + usersCount + '</b>' + gr + '</td></tr>' +
+    '<tr><td>🔥 Активных</td><td><b>' + (activeToday[0] ? activeToday[0].n : 0) + '</b> сегодня · ' + (active7d[0] ? active7d[0].n : 0) + ' за 7д</td></tr>' +
+    '<tr><td>🆕 Новых</td><td><b>' + (newToday[0] ? newToday[0].n : 0) + '</b> за сутки</td></tr>' +
+    '<tr><td>💬 Сообщения</td><td><b>' + s1.msgsIn + '</b> вх / <b>' + s1.msgsOut + '</b> отв</td></tr>' +
+    '<tr><td>Σ За 7 дней</td><td>' + s7.msgsIn + ' / ' + s7.msgsOut + '</td></tr>' +
+    '<tr><td>Σ Всего</td><td>' + (allTime[0] ? allTime[0].msgsIn : 0) + ' / ' + (allTime[0] ? allTime[0].msgsOut : 0) + '</td></tr>' +
+    '<tr><td>🔤 Токены ≈</td><td><b>' + fmtT(t1) + '</b> сегодня · ' + fmtT(t7) + ' 7д · ' + fmtT(tAll) + ' всего</td></tr>' +
+    '<tr><td>🎨 Картинок</td><td><b>' + s1.imgs + '</b> сегодня · ' + s7.imgs + ' за 7д</td></tr>' +
+    '<tr><td>⚠️ Ошибок</td><td>' + s1.errors + ' сегодня · ' + s7.errors + ' за 7д</td></tr>' +
+    '<tr><td>🎛 Тапы / WebApp</td><td>' + s7.clicks + ' / ' + s7.webappOpens + '</td></tr>' +
+    '</table><hr>';
+
+  let body = '';
+  if (total > 0) {
+    body += '<h4>🧠 Модели (7 дней)</h4>';
+    for (const [id, n] of top) {
+      const pct = Math.round((n / total) * 100);
+      body += '<p>' + (pct >= 40 ? '<mark>' : '') + esc(MODEL_LABELS[id] || id) + (pct >= 40 ? '</mark>' : '') +
+        ' — <b>' + n + '</b> (' + pct + '%) ' + pctBar(pct) + '</p>';
+    }
+  }
+  if (srcRows.length) {
+    body += '<h4>🚪 Источники</h4>';
+    for (const s of srcRows.sort((a, b) => b.n - a.n)) {
+      const label = s.source.startsWith('ref:') ? 'по ссылке «' + esc(s.source.slice(4)) + '»'
+        : (s.source === 'group' ? 'из групп' : 'напрямую /start');
+      body += '<p>• ' + label + ' — <b>' + s.n + '</b></p>';
+    }
+  }
+
+  const duckTotal = (duck7.duck_chat_ok || 0) + (duck7.e418 || 0) + (duck7.e429 || 0) +
+    (duck7.status_err || 0) + (duck7.net_err || 0);
+  const footer = duckTotal > 0
+    ? '<tg-footer>🦆 duck.ai 7д: ' + duckTotal + ' запросов · ок ' + (duck7.duck_chat_ok || 0) +
+      ' · 418: ' + (duck7.e418 || 0) + ' · 429: ' + (duck7.e429 || 0) +
+      ((duck7.solves || 0) ? ' · челленджей решено: ' + duck7.solves : '') + '</tg-footer>'
+    : '';
+
+  return { html: html + body + footer };
+}
+
+// ── Оценка токенов: duck.ai usage не отдаёт → символы контента ÷ 3 (RU/EN микс) ──
+// role: 'user' → вход, 'assistant' → выход
+async function tokenChars(role, sinceSec) {
+  const rows = await db.select({ chars: sql`coalesce(sum(length(content)), 0)` })
+    .from(messages)
+    .where(sinceSec
+      ? and(eq(messages.role, role), sql`created_at >= ${sinceSec}`)
+      : eq(messages.role, role)).all();
+  return rows[0] ? Number(rows[0].chars) || 0 : 0;
+}
+function estTokens(chars) {
+  return Math.round(chars / 3);
+}
+function fmtT(n) {
+  return n >= 1000000 ? (n / 1e6).toFixed(1) + 'M' : n >= 1000 ? (n / 1000).toFixed(1) + 'K' : String(n);
 }

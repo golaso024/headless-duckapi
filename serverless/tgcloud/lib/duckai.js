@@ -1248,9 +1248,21 @@ export async function getFeMeta(fetchFn, opts = {}) {
 
   const job = (async () => {
     const headers = Object.assign({}, baseHeaders(), { accept: 'text/html' });
-    const res = await f('https://duck.ai/', { method: 'GET', headers });
-    if (!res.ok) throw new Error('fe-version: HTTP ' + res.status);
-    const html = await res.text();
+    let html;
+    try {
+      const res = await f('https://duck.ai/', { method: 'GET', headers });
+      if (!res.ok) throw new Error('fe-version: HTTP ' + res.status);
+      html = await res.text();
+    } catch (e) {
+      // fe meta fetch failed (network drop / rate limit) — fall back to the
+      // last stored meta regardless of TTL: a stale stack beats a hard fail.
+      const stale = await fromStore(store, 'duckai_fe_meta', Number.MAX_SAFE_INTEGER);
+      if (stale) {
+        if (log && log.warn) log.warn('[duckai] fe meta fetch failed, using stale (' + (e && e.message ? e.message : e) + ')');
+        return stale.value;
+      }
+      throw e;
+    }
     const t = html.match(/data-version-tag="([^"]+)"/);
     const s = html.match(/data-version-sha="([^"]+)"/);
     if (!t || !s) throw new Error('fe-version: metadata not found');
@@ -1531,6 +1543,20 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
       let detail = '';
       try { detail = (await res.text()).slice(0, 300); } catch (e) {}
       bump('duck_http_' + res.status);
+      // 400 = model rejected the reasoning effort — step it down and retry
+      // (medium -> low -> none) before giving up.
+      if (res.status === 400 && body.reasoningEffort === 'medium') {
+        body.reasoningEffort = 'low';
+        bump('duck_effort_downgrade');
+        if (log && log.warn) log.warn('[duckai] 400 on medium effort -> retry with low');
+        continue;
+      }
+      if (res.status === 400 && body.reasoningEffort === 'low') {
+        body.reasoningEffort = 'none';
+        bump('duck_effort_downgrade');
+        if (log && log.warn) log.warn('[duckai] 400 on low effort -> retry with none');
+        continue;
+      }
       const err = new Error('duck.ai chat HTTP ' + res.status + ': ' + detail);
       err.status = res.status;
       throw err;
