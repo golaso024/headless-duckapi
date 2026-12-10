@@ -5,7 +5,8 @@
 //   effort:close   — close the effort picker
 //   settings:*     — quick actions on the /settings screen
 //                    (models, effort, web toggle, reset, close)
-import { api, db, fetch as sdkFetch } from 'sdk';
+// Engine picks its own transport (node:http2) — see handlers/message.js note.
+import { api, db } from 'sdk';
 import { eq } from 'sdk/db';
 import { chats, messages } from '../schema.js';
 import { escHtml } from '../lib/reply.js';
@@ -45,7 +46,7 @@ async function onModel(cq, modelId) {
 
   // Re-render the radio list with the new check-mark.
   let models = [];
-  try { models = await listModels(sdkFetch); } catch (e) { /* keyboard stays as is */ }
+  try { models = await listModels(); } catch (e) { /* keyboard stays as is */ }
   if (models.length > 0) {
     try {
       await api.editMessageText({
@@ -107,7 +108,7 @@ async function onSettings(cq, action) {
     await answer(cq);
     const row = await getChatRow(chatId);
     let models = [];
-    try { models = await listModels(sdkFetch); } catch (e) { /* fallback inside */ }
+    try { models = await listModels(); } catch (e) { /* fallback inside */ }
     try {
       await api.editMessageText({
         chat_id: chatId, message_id: mid,

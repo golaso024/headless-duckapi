@@ -1,5 +1,8 @@
 // Main handler: commands + AI chat (text and photos) via duck.ai.
-import { api, db, fetch as sdkFetch, InputFile } from 'sdk';
+// No explicit fetchFn for duck.ai calls: the engine picks its own transport
+// (node:http2 on Node). Passing the platform fetch forces HTTP/1.1, which
+// duck.ai's botnet check now answers 418 ERR_BN_LIMIT even to a solved token.
+import { api, db, InputFile } from 'sdk';
 import { eq, desc, and, lt } from 'sdk/db';
 import { chats, messages, config, statsDaily } from '../schema.js';
 import { chat as duckChat, bytesToBase64, b64ToBytes } from '../lib/duckai.js';
@@ -83,7 +86,7 @@ async function pruneHistory(chatId) {
 // Commands
 // ---------------------------------------------------------------------------
 async function cmdModels(chatId, currentModel) {
-  const models = await listModels(sdkFetch);
+  const models = await listModels();
   await api.sendMessage({
     chat_id: chatId,
     text: '🤖 Выбери модель (🔒 — тариф duck.ai Plus/Pro):',
@@ -101,7 +104,7 @@ async function cmdModel(chatId, row, arg) {
   if (!id) {
     // try full id (with or without tinfoil/ prefix)
     try {
-      const models = await listModels(sdkFetch);
+      const models = await listModels();
       const found = models.find((m) => m.id.toLowerCase() === raw || m.id.toLowerCase().endsWith('/' + raw));
       id = found ? found.id : null;
     } catch (e) { id = null; }
@@ -163,7 +166,7 @@ async function cmdReset(chatId, row) {
 }
 
 async function cmdSettings(chatId) {
-  const s = await renderSettings(chatId, sdkFetch);
+  const s = await renderSettings(chatId);
   await api.sendMessage({
     chat_id: chatId,
     text: s.text,
@@ -219,7 +222,7 @@ async function cmdDuo(msg, row, uid, arg) {
   const family = isClaude ? 'gpt-6' : 'claude';
   let pair = [row.model, null];
   try {
-    const ids = (await listModels(sdkFetch)).filter((m) => m && m.free !== false).map((m) => m.id);
+    const ids = (await listModels()).filter((m) => m && m.free !== false).map((m) => m.id);
     if (!ids.includes(pair[0])) pair[0] = ids.find((id) => id.startsWith(isClaude ? 'claude' : 'gpt-6')) || pair[0];
     pair[1] = (duoCfg && ids.includes(duoCfg) && duoCfg !== pair[0])
       ? duoCfg
@@ -251,7 +254,7 @@ async function cmdDuo(msg, row, uid, arg) {
       const out = await duckChat({
         model, effort: row.effort, webSearch: row.webSearch,
         messages: payload,
-        fetchFn: sdkFetch, store: duckStore, stats: makeDuckStats(),
+        store: duckStore, stats: makeDuckStats(),
         onDelta: (d, f) => reply.push(d, f),
       });
       const full = typeof out === 'string' ? out : (out && out.text) || '';
@@ -278,7 +281,7 @@ async function cmdDuoModel(chatId, arg) {
   let id = ALIASES[raw] || null;
   if (!id) {
     try {
-      const models = await listModels(sdkFetch);
+      const models = await listModels();
       const found = models.find((m) => m.id.toLowerCase() === raw || m.id.toLowerCase().endsWith('/' + raw));
       id = found ? found.id : null;
     } catch (e) { id = null; }
@@ -376,7 +379,6 @@ async function cmdImg(msg, row, uid, arg) {
       webSearch: false,
       image: true,
       messages: [{ role: 'user', content: prompt }],
-      fetchFn: sdkFetch,
       store: duckStore,
       stats: makeDuckStats(),
       onImageEvent: (ev) => {
@@ -512,7 +514,6 @@ async function runChat(msg, row, uid) {
       effort: row.effort,
       webSearch: row.webSearch,
       messages: payload,
-      fetchFn: sdkFetch,
       store: duckStore,
       stats: makeDuckStats(),
       onDelta: (d, f) => reply.push(d, f),

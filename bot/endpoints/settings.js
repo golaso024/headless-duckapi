@@ -2,7 +2,8 @@
 // Called by web/index.html via Telegram.WebApp.Serverless.call('settings', …).
 // The platform verifies initData before this runs, so ctx.initData.user is
 // the real Telegram user; in private chats the user id IS the chat id.
-import { db, fetch as sdkFetch } from 'sdk';
+// Engine picks its own transport (node:http2) — see handlers/message.js note.
+import { db } from 'sdk';
 import { eq } from 'sdk/db';
 import { chats, messages } from '../schema.js';
 import { getChatRow, listModels, modelName, historyCount, EFFORTS, EFFORT_LABELS } from '../lib/settings.js';
@@ -36,7 +37,7 @@ export default async function (input, ctx) {
   const action = (input && input.action) || 'get';
 
   if (action === 'get') {
-    return snapshot(chatId, sdkFetch);
+    return snapshot(chatId);
   }
 
   if (action === 'model') {
@@ -44,7 +45,7 @@ export default async function (input, ctx) {
     if (!id) throw new Error('value required');
     await getChatRow(chatId);
     await db.update(chats).set({ model: id }).where(eq(chats.chatId, chatId)).run();
-    return snapshot(chatId, sdkFetch);
+    return snapshot(chatId);
   }
 
   if (action === 'effort') {
@@ -52,20 +53,20 @@ export default async function (input, ctx) {
     if (!EFFORTS.includes(v)) throw new Error('bad effort: ' + v);
     await getChatRow(chatId);
     await db.update(chats).set({ effort: v }).where(eq(chats.chatId, chatId)).run();
-    return snapshot(chatId, sdkFetch);
+    return snapshot(chatId);
   }
 
   if (action === 'web') {
     const v = !!(input && input.value);
     await getChatRow(chatId);
     await db.update(chats).set({ webSearch: v }).where(eq(chats.chatId, chatId)).run();
-    return snapshot(chatId, sdkFetch);
+    return snapshot(chatId);
   }
 
   if (action === 'reset') {
     await getChatRow(chatId);
     await db.delete(messages).where(eq(messages.chatId, chatId)).run();
-    return snapshot(chatId, sdkFetch);
+    return snapshot(chatId);
   }
 
   throw new Error('unknown action: ' + action);

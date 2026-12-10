@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.4.3
+
+### Telegram bot / Mini App: use the engine's own HTTP/2 transport
+The engine (`bot/lib/duckai.js`) picks its own transport per caller: when no
+`fetchFn` is passed it uses `node:http2` (HTTP/2 with a persistent session);
+when a caller passes a fetch explicitly, that fetch is used as-is. The bot
+handlers and the Mini App endpoints passed the platform `sdk.fetch` — plain
+undici, i.e. HTTP/1.1. duck.ai's botnet check (Dec 2026) answers
+`418 ERR_BN_LIMIT` to HTTP/1.1 chat requests even with a perfectly solved
+challenge token — which is exactly why `cli.js` (no `fetchFn`) worked while
+the Telegram bot 418'd on the same VPS, same IP, same engine. All bot-side
+duck.ai calls (`chat`, `getModels`, fe meta/token) now go through the engine
+transport; verified live on the test VPS (`pong` over HTTP/2 where the same
+request over `sdk.fetch` 418'd four times).
+
+### Model catalog: Dec 11 live list + legacy migration (bot side)
+Ported from the cloud card: `gpt-6-luna` is back in the free list,
+`gpt-5.6-terra`/`gpt-5.6-sol` renamed by duck.ai to `gpt-6.1-terra`/`gpt-6.2-sol`,
+restricted models marked `free=false`, and `LEGACY_MODEL_MAP` silently migrates
+chats still holding a retired model id. Cloud modules unchanged — this is the
+plain `bot/` variant only.
+
 ## v1.4.2
 
 ### Challenge v5: live-bundle stack offsets

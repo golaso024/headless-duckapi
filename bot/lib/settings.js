@@ -12,20 +12,55 @@ export const EFFORTS = ['none', 'low', 'medium'];
 export const EFFORT_LABELS = { none: 'Выкл', low: 'Низкий', medium: 'Средний' };
 
 // Display names when the live duck.ai model list is unreachable.
+// Живой список сверён с API 2026-12-11 (проба с VPS): gpt-6-luna вернулся в
+// free-список, terras/sols переименованы duck.ai (декабрь 2026); restricted-
+// модели API помечает free=false — видны, но закрыты (404 ERR_MODEL_RESTRICTED).
 export const MODEL_NAMES = {
-  'gpt-5.4-mini': 'GPT-5.4 mini',
+  'gpt-6.1-terra': 'GPT-6.1 Terra',
+  'gpt-5.6-terra': 'GPT-5.6 Terra (стар.)',
   'gpt-6-luna': 'GPT-6 Luna',
+  'gpt-5.4-mini': 'GPT-5.4 mini',
+  'gpt-6.2-sol': 'GPT-6.2 Sol',
+  'gpt-5.6-sol': 'GPT-5.6 Sol (стар.)',
+  'claude-sonnet-5-5': 'Claude Sonnet 5.5',
   'claude-haiku-5-5': 'Claude Haiku 5.5',
+  'claude-haiku-4-5': 'Claude Haiku 4.5 (стар.)',
+  'claude-opus-5-5': 'Claude Opus 5.5',
   'mistral-small-2603': 'Mistral Small 4',
   'tinfoil/gpt-oss-120b': 'gpt-oss 120B',
   'tinfoil/gemma4-31b': 'Gemma 4 31B',
 };
-export const FALLBACK_MODELS = Object.keys(MODEL_NAMES).map((id) => ({
-  id, name: MODEL_NAMES[id], free: true,
-}));
+// Статический снапшот живого списка (проверен 2026-12-11) — показывается,
+// только когда duck.ai недоступен И живой список ни разу не загрузился.
+const FALLBACK_LIST = [
+  { id: 'gpt-6-luna', name: 'GPT-6 Luna', free: true },
+  { id: 'gpt-5.4-mini', name: 'GPT-5.4 mini', free: true },
+  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', free: true },
+  { id: 'mistral-small-2603', name: 'Mistral Small 4', free: true },
+  { id: 'tinfoil/gpt-oss-120b', name: 'gpt-oss 120B', free: true },
+  { id: 'tinfoil/gemma4-31b', name: 'Gemma 4 31B', free: true },
+  { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra', free: false },
+  { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', free: false },
+  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', free: false },
+  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', free: false },
+];
+export const FALLBACK_MODELS = FALLBACK_LIST.map((m) => ({ id: m.id, name: m.name, free: m.free }));
+
+// Модели, снятые duck.ai: чаты с ними в настройках тихо переезжают на
+// преемника (синхронизировано с облачной карточкой settings.js).
+export const LEGACY_MODEL_MAP = {
+  'claude-haiku-4-5': 'claude-haiku-5-5',
+  'gpt-5.6-terra': 'gpt-6.1-terra',
+  'gpt-5.6-sol': 'gpt-6.2-sol',
+};
 
 export async function getChatRow(chatId) {
   let row = await db.select().from(chats).where(eq(chats.chatId, chatId)).get();
+  if (row && LEGACY_MODEL_MAP[row.model]) {
+    const next = LEGACY_MODEL_MAP[row.model];
+    try { await db.update(chats).set({ model: next }).where(eq(chats.chatId, chatId)).run(); } catch (e) {}
+    row.model = next;
+  }
   if (!row) {
     await db.insert(chats).values({ chatId, model: DEFAULT_MODEL }).onConflictDoNothing().run();
     row = await db.select().from(chats).where(eq(chats.chatId, chatId)).get();
