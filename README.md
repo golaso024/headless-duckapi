@@ -167,18 +167,6 @@ Extras: `Esc` interrupts the current answer (the partial stays rendered), and ty
 
 `/duo` asks **two model families at once** (your current one plus the opposite camp: GPT ↔ Claude) and prints both answers side by side — the same idea as duck.ai's own "2nd Opinion" button, and both calls share one challenge solve.
 
-## Discord (`discord.js`)
-
-The same engine behind a real Discord bot account — zero dependencies beyond the engine (gateway WebSocket + REST; Node ≥ 22 for the built-in WebSocket):
-
-```bash
-DISCORD_BOT_TOKEN=… DISCORD_CLIENT_ID=… node discord.js
-```
-
-- DMs and @mentions answer with per-channel history; `/ask`, `/duo`, `/models` slash commands are registered automatically
-- setup: create the application + bot in the Discord developer portal, enable the **MESSAGE CONTENT** intent (privileged), invite the bot with the `bot` scope, put the token and application id into the env vars above
-- Discord ToS: bot accounts only, never user-account automation
-
 ## Proxy (`PROXY_URL`)
 
 duck.ai judges you by IP, and datacenter ranges are the first suspects. `PROXY_URL` routes **every** duck.ai request through a forward proxy (works in `cli.js` via `--proxy`/env and in `api.js` via env; Telegram bot traffic is untouched):
