@@ -268,7 +268,7 @@ node app.js setup                            # переприменить опи
 
 ## Почему нужен HTTP/2 (без Telegram Serverless)
 
-`duck.ai` требует **HTTP/2 (ALPN)** для запросов к чату — обычные HTTP/1.1-клиенты получают `HTTP 418 ERR_BN_LIMIT`. Из-за отсутствия поддержки исходящего HTTP/2 **платформа Telegram Serverless больше не поддерживается**. Запускай `headless-duckapi` на обычном VPS / в Docker (Node.js ≥ 22.5) либо напрямую на Android / Wear OS через лёгкий клиент **[`duckwatch/`](duckwatch/README.md)** (~1.1 МБ APK со встроенным QuickJS, OkHttp HTTP/2, RU/EN интерфейсом, Duo Piper TTS, ElevenLabs и Fish Audio).
+`duck.ai` требует **HTTP/2 (ALPN)** для запросов к чату — обычные HTTP/1.1-клиенты получают `HTTP 418 ERR_BN_LIMIT`. Из-за отсутствия поддержки исходящего HTTP/2 **платформа Telegram Serverless больше не поддерживается**. Запускай `headless-duckapi` на обычном VPS / в Docker (Node.js ≥ 22.5) либо напрямую на Android / Wear OS через лёгкий клиент **[`duckwatch/`](duckwatch/README.ru.md)** (~1.1 МБ APK со встроенным QuickJS, OkHttp HTTP/2, RU/EN интерфейсом, Duo Piper TTS, ElevenLabs и Fish Audio).
 
 ## Кредиты и лицензия
 

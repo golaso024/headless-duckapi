@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build DuckWatch.apk without Gradle: aapt2 + ecj/javac + d8 + zipalign + apksigner
+# Build DuckWatch.apk without Gradle: aapt2 + ecj + d8 + zipalign + apksigner
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -21,9 +21,10 @@ java -cp "$BTDIR/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 \
   --lib "$AJ" --output build/dex $(find build/classes -name '*.class') \
   jars/okhttp-3.14.9.jar jars/okio-1.17.5.jar jars/jsr305-3.0.2.jar
 
-echo "== 3. link resources (aapt2)"
+echo "== 3. compile & link resources (aapt2)"
+"$BTDIR/aapt2" compile --dir res -o build/out/res.zip
 "$BTDIR/aapt2" link -o build/out/base.apk -I "$AJ" \
-  --manifest AndroidManifest.xml -A assets \
+  --manifest AndroidManifest.xml -A assets -R build/out/res.zip \
   --min-sdk-version 26 --target-sdk-version 28
 
 echo "== 4. add classes.dex + native libs"

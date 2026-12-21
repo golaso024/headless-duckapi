@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Centered inside 66x66dp adaptive safe zone: scale 3.4, offset (26.8, 23.4) -->
+    <group
+        android:translateX="26.8"
+        android:translateY="23.4"
+        android:scaleX="3.4"
+        android:scaleY="3.4">
+        <path
+            android:fillColor="#111111"
+            android:pathData="M4,1h3v1h-3z M3,2h1v2h-1z M7,2h1v7h-1z M2,4h1v2h-1z M3,6h1v3h-1z M2,9h1v1h-1z M1,10h1v3h-1z M8,9h4v1h-4z M12,10h3v1h-3z M14,11h1v2h-1z M13,13h1v1h-1z M12,14h1v1h-1z M2,13h1v1h-1z M3,14h1v1h-1z M4,15h1v1h-1z M11,15h1v1h-1z M3,16h8v1h-8z M2,15h1v1h-1z M9,12h1v1h-1z M10,13h2v1h-2z M4,3h1v1h-1z M6,3h1v1h-1z"/>
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M4,2h3v1h-3z M5,3h1v1h-1z M4,4h3v5h-3z M3,9h5v1h-5z M2,10h10v1h-10z M2,11h12v2h-12z M3,13h10v1h-10z M4,14h8v1h-8z"/>
+        <path
+            android:fillColor="#E6E6E6"
+            android:pathData="M3,6h1v2h-1z M13,11h1v2h-1z"/>
+        <path
+            android:fillColor="#FFA928"
+            android:pathData="M3,4h2v1h-2z M2,5h3v1h-3z M4,15h2v1h-2z M3,16h3v1h-3z M8,15h2v1h-2z M7,16h3v1h-3z"/>
+    </group>
+</vector>

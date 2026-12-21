@@ -1,71 +1,76 @@
-# DuckWatch — duck.ai на Wear OS и Android (~1.1 МБ APK, без браузера)
+# DuckWatch — duck.ai on Wear OS & Android (~1.1 MB APK, zero browser)
 
-Лёгкий голосовой AI-клиент для **Wear OS** и **Android** с дизайном в духе **Material 3 Expressive** (пилюли + мягкие 6-гранные кнопки + адаптация под круглый экран часов).
+<p>
+  <a href="README.ru.md">🇷🇺 README на русском</a>
+</p>
 
-Собирается **без Gradle и без Android Studio** — итоговый APK весит всего **~1.1 МБ** (вместе с OkHttp и обеими архитектурами `arm64-v8a` / `armeabi-v7a`).
+A lightweight voice AI client for **Wear OS** and **Android** with a **Material 3 Expressive** UI (full-pill buttons, soft 6-sided expressive icon buttons, and round-screen adaptation).
 
-## Два режима работы
+Built **without Gradle or Android Studio** — the final signed APK is only **~1.1 MB** (including OkHttp and both `arm64-v8a` / `armeabi-v7a` native libraries).
 
-1. **`МИК: ЧАСЫ` (локально, без сервера и API-ключей)**
-   - Ядро [`assets/duckai.js`](assets/duckai.js) выполняется прямо на устройстве внутри встроенного **QuickJS** (`libduckjs.so`).
-   - Все сетевые вызовы идут через **OkHttp (HTTP/2 ALPN)** — обязательное требование `duck.ai` (HTTP/1.1 получает `418 ERR_BN_LIMIT`).
-   - Персистентный кэш метаданных и токена в `SharedPreferences` (экономит ОЗУ, трафик и избегает лишних запросов — на тёплом кэше улетает **1 запрос вместо 4**).
-   - Умная пауза при `HTTP 429` (`Retry-After` / экспоненциальный откат), fail-fast на `401/403/404/429/451`, мягкий интервал 3 с между запросами и авто-откат без истории при `HTTP 400`.
-   - Ограниченная история диалога (до 6 сообщений / 1200 символов) с чередованием ролей `user`/`assistant`.
+## Two Modes
 
-2. **`МИК: СЕРВЕР` (любой OpenAI-совместимый API)**
-   - Никаких захардкоженных адресов и ключей — всё задаётся в диалоге **`⚙`**.
-   - Работает с [`headless-duckapi`](https://github.com/golaso024/headless-duckapi) (`api.js`), а также с любым OpenAI-совместимым эндпоинтом (Ollama, LM Studio, OpenRouter, свой VPS).
-   - По умолчанию используется `https://`; при вводе небезопасного `http://` приложение показывает предупреждение и требует явного подтверждения.
+1. **`MIC: LOCAL` (on-device, no server or API keys required)**
+   - Runs [`assets/duckai.js`](assets/duckai.js) directly on the watch/phone inside embedded **QuickJS** (`libduckjs.so`).
+   - All network calls go through **OkHttp (HTTP/2 ALPN)** — required by `duck.ai` (HTTP/1.1 clients get `418 ERR_BN_LIMIT`).
+   - Persistent `SharedPreferences` cache for frontend metadata (25m) and solved challenge tokens (9m) — warm follow-ups send **1 request instead of 4**.
+   - Smart `HTTP 429` cooldown (`Retry-After` / exponential backoff), fail-fast on `401/403/404/429/451`, 3s minimum request interval, and automatic retry without history on `HTTP 400`.
+   - Bounded conversation history (up to 6 messages / 1,200 chars) with strict `user`/`assistant` alternation.
 
-## Возможности
+2. **`MIC: SERVER` (any OpenAI-compatible API)**
+   - Zero hardcoded URLs or keys — configure everything in the **`⚙`** Settings dialog.
+   - Works with [`headless-duckapi`](https://github.com/golaso024/headless-duckapi) (`api.js`), or any OpenAI-compatible endpoint (Ollama, LM Studio, OpenRouter, self-hosted VPS).
+   - Defaults to `https://`; entering insecure `http://` shows a prominent warning and requires explicit confirmation.
 
-- **RU / EN локализация** — интерфейс, диалоги, системный промпт, голосовой ввод и TTS автоматически подстраиваются под язык устройства (`Locale.getDefault()`).
-- **Выбор моделей и `FAST` / `THINK`** — актуальный список грузится с `/duckchat/v1/models` (кэш 24 ч); переключатель `THINK` включается автоматически только для моделей с поддержкой `reasoningEffort`.
-- **Гибкая озвучка (TTS):**
-  - **Системный TTS** (оффлайн, настройка `Pitch`, `Rate` и выбор голоса).
-  - **Сервер / Piper (Duo)** — в режиме `МИК: СЕРВЕР` отправляет `"audio": true` в `/v1/chat/completions` и получает текст + WAV-аудио за **1 HTTP-запрос**; в режиме `МИК: ЧАСЫ` обращается к `/v1/audio/speech` того же сервера.
-  - **ElevenLabs** — встроенная загрузка и 24-часовой кэш голосов (`/v1/voices`) и TTS-моделей (`/v1/models` с фильтром `can_do_text_to_speech`).
-  - **Fish Audio** (`/v1/tts`, опциональный `reference_id`).
-  - **Piper / Custom URL** (поддерживает и простой `{"text": ...}`, и OpenAI `/v1/audio/speech`).
-- **Чистый вывод под маленький экран** — строгий системный промпт (1–3 предложения без таблиц/markdown/LaTeX) + очистка `<citation>` и LaTeX-разметки.
+## Features
 
-## Структура проекта
+- **Automatic EN / RU localization** — UI, dialogs, system prompt, speech recognition (`en-US` / `ru-RU`), and system TTS adapt automatically to `Locale.getDefault()`.
+- **Model switcher & `FAST` / `THINK`** — live model list fetched from `/duckchat/v1/models` (24h cache); `THINK` toggle activates automatically only for models advertising `reasoningEffort`.
+- **Flexible Voice Output (TTS):**
+  - **System TTS** (offline, `Pitch` & `Rate` sliders, system voice picker).
+  - **Server / Piper (Duo)** — in `MIC: SERVER`, passes `"audio": true` to `/v1/chat/completions` and receives text + WAV audio in a **single HTTP round-trip**; in `MIC: LOCAL`, calls `/v1/audio/speech` on the same server.
+  - **ElevenLabs** — built-in 24h cached picker for your account voices (`/v1/voices`) and TTS models (`/v1/models` filtered by `can_do_text_to_speech`).
+  - **Fish Audio** (`/v1/tts`, optional `reference_id`).
+  - **Piper / Custom URL** (supports both simple `{"text": ...}` and OpenAI `/v1/audio/speech`).
+- **Tiny-screen friendly formatting** — concise 1–3 sentence plain-text prompt + automatic stripping of `<citation>` tags, markdown, and LaTeX delimiters.
+
+## Project Structure
 
 ```text
-duckjs.c                         мост QuickJS <-> JNI (libduckjs.so) / CLI (libcurl h2)
-quickjs-2024-01-13/              исходники QuickJS (MIT)
-assets/duckai.js                 портабельное ядро протокола duck.ai
-AndroidManifest.xml              манифест (minSdk 26, targetSdk 28)
+duckjs.c                         QuickJS <-> JNI bridge (libduckjs.so) / CLI (libcurl h2)
+quickjs-2024-01-13/              QuickJS sources (MIT)
+assets/duckai.js                 portable duck.ai protocol core
+res/                             adaptive pixel-duck launcher icon (XML vectors)
+AndroidManifest.xml              manifest (minSdk 26, targetSdk 28)
 src/com/golaso/duckwatch/
-  MainActivity.java              M3 Expressive UI, голос, диалоги настроек/моделей
-  DuckJS.java                    JNI-мост, OkHttp HTTP/2, кэш, защита от 429, история
-  Prefs.java                     SharedPreferences (сервер, TTS, подтверждение HTTP)
-  TtsClient.java                 внешний TTS + каталог ElevenLabs (кэш 24 ч)
-  L.java                         автолокализация RU / EN (Locale.getDefault())
+  MainActivity.java              M3 Expressive UI, voice input, Settings & model dialogs
+  DuckJS.java                    JNI bridge, OkHttp HTTP/2, cache, 429 guard, history
+  Prefs.java                     SharedPreferences (server, TTS, HTTP confirmation)
+  TtsClient.java                 external TTS client + ElevenLabs 24h catalog cache
+  L.java                         EN / RU auto-localization (Locale.getDefault())
 jars/                            okhttp 3.14.9, okio, jsr305, ecj
 scripts/                         build_duckjs.sh, build_duckwatch.sh, setup-toolchain.sh
 ```
 
-## Сборка (Linux x86_64)
+## Build (Linux x86_64)
 
-Требования: JDK 17+, `gcc`, `libcurl-dev`, `unzip`, `curl`, `zip`.
+Requirements: JDK 17+, `gcc`, `libcurl-dev`, `unzip`, `curl`, `zip`.
 
 ```bash
-bash scripts/setup-toolchain.sh      # скачивает Android build-tools + NDK r27c
-bash scripts/build_duckjs.sh         # собирает libduckjs.so (arm64-v8a + armeabi-v7a, -lm, 16-КБ align)
-bash scripts/build_duckwatch.sh      # собирает и подписывает out/DuckWatch.apk
+bash scripts/setup-toolchain.sh      # downloads Android build-tools + NDK r27c
+bash scripts/build_duckjs.sh         # builds libduckjs.so (arm64-v8a + armeabi-v7a, -lm, 16KB align)
+bash scripts/build_duckwatch.sh      # builds and signs out/DuckWatch.apk
 ```
 
-> Важно: обе Android-сборки в `scripts/build_duckjs.sh` используют `-lm` (QuickJS требует `libm.so`) и `-Wl,-z,max-page-size=16384` (поддержка устройств с 16-КБ страницами памяти Android 15+).
+> Note: both Android targets in `scripts/build_duckjs.sh` link `-lm` (QuickJS uses `libm.so`) and pass `-Wl,-z,max-page-size=16384` for 16 KB page-size Android 15+ devices.
 
-## Установка
+## Install
 
-Скачай готовый `DuckWatch.apk` со страницы **Releases** (или собери сам) и установи как APK из неизвестных источников (`minSdk 26`, Android 8+ / Wear OS).
+Download `DuckWatch.apk` from **Releases** (or build from source) and sideload on Android 8+ / Wear OS (`minSdk 26`).
 
-## Лицензии
+## Licenses
 
-- Код DuckWatch: MIT
+- DuckWatch source: MIT
 - QuickJS (`quickjs-2024-01-13/`): MIT
 - OkHttp / Okio / JSR-305: Apache-2.0
 - ECJ: EPL-2.0
