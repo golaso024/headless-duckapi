@@ -100,7 +100,7 @@ journalctl -u duckai -f
 
 > Get the token from **@BotFather → your bot → API Token**. Use a bot token of a bot you control; don't run two polling instances on the same token at the same time.
 
-## OpenAI-compatible API (no Telegram token needed)
+## OpenAI-compatible API
 
 Since v1.1.0 the same pure-JS duck.ai protocol is also exposed as an **OpenAI-compatible HTTP API** — zero Telegram dependencies: no `BOT_TOKEN`, no `.env`, no SQLite (challenge tokens are cached in process memory). Same challenge solver, same streaming, same models — just `POST /v1/chat/completions`:
 
