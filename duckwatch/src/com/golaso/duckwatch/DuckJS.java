@@ -192,11 +192,15 @@ public class DuckJS {
         void onError(String message);
     }
 
-    /** Встроенный запасной список на случай офлайна/первого запуска. */
+    /** Встроенный запасной список (декабрь 2026) на случай офлайна/первого запуска. */
     static java.util.List<ModelInfo> defaultModels() {
         java.util.ArrayList<ModelInfo> list = new java.util.ArrayList<>();
         list.add(new ModelInfo("gpt-5.4-mini", "GPT-5.4 mini", new String[]{"none", "low", "medium"}));
-        list.add(new ModelInfo("gpt-4o-mini", "GPT-4o mini", new String[0]));
+        list.add(new ModelInfo("gpt-6-luna", "GPT-6 Luna", new String[]{"none", "low"}));
+        list.add(new ModelInfo("claude-haiku-5-5", "Claude Haiku 5.5", new String[]{"none", "low"}));
+        list.add(new ModelInfo("mistral-small-2603", "Mistral Small 4", new String[0]));
+        list.add(new ModelInfo("tinfoil/gpt-oss-120b", "gpt-oss 120B", new String[]{"low"}));
+        list.add(new ModelInfo("tinfoil/gemma4-31b", "Gemma 4 31B", new String[]{"none", "low"}));
         return list;
     }
 

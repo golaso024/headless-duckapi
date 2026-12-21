@@ -147,10 +147,10 @@ public class MainActivity extends Activity {
 
         boolean round = getResources().getConfiguration().isScreenRound();
         append(round
-            ? "DuckWatch v12.\n\n"
+            ? "DuckWatch v13.\n\n"
             : L.t(
-                "DuckWatch v12.\nЛокально = ядро на устройстве (кэш + история + защита от 429).\nСервер = любой OpenAI-совместимый API (кнопка ⚙).\n\n",
-                "DuckWatch v12.\nLocal = on-device core (cache + history + 429 guard).\nServer = any OpenAI-compatible API (⚙ button).\n\n"));
+                "DuckWatch v13.\nЛокально = ядро на устройстве (кэш + история + защита от 429).\nСервер = любой OpenAI-совместимый API (кнопка ⚙).\n\n",
+                "DuckWatch v13.\nLocal = on-device core (cache + history + 429 guard).\nServer = any OpenAI-compatible API (⚙ button).\n\n"));
         if (libError != null) {
             append(L.t("[ошибка загрузки ядра: ", "[core load error: ") + libError + "]\n\n");
             setStatus(L.t("Локальный режим недоступен.", "Local mode unavailable."));

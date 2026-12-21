@@ -57,12 +57,17 @@ scripts/                         build_duckjs.sh, build_duckwatch.sh, setup-tool
 Requirements: JDK 17+, `gcc`, `libcurl-dev`, `unzip`, `curl`, `zip`.
 
 ```bash
-bash scripts/setup-toolchain.sh      # downloads Android build-tools + NDK r27c
+bash scripts/setup-toolchain.sh      # downloads build-tools r34, android-34 & NDK r27c from dl.google.com
 bash scripts/build_duckjs.sh         # builds libduckjs.so (arm64-v8a + armeabi-v7a, -lm, 16KB align)
 bash scripts/build_duckwatch.sh      # builds and signs out/DuckWatch.apk
 ```
 
 > Note: both Android targets in `scripts/build_duckjs.sh` link `-lm` (QuickJS uses `libm.so`) and pass `-Wl,-z,max-page-size=16384` for 16 KB page-size Android 15+ devices.
+
+## Security Notes (conscious trade-offs)
+
+- **Credentials storage:** Server URL and API keys (for `MIC: SERVER` and ElevenLabs/Fish Audio TTS) are stored in `MODE_PRIVATE` `SharedPreferences`, not Android Keystore. Practical for a lightweight, sideloaded personal APK on non-rooted devices.
+- **`usesCleartextTraffic="true"`:** Declared globally in `AndroidManifest.xml` so self-hosted LAN `http://` servers (Ollama, LM Studio, Piper) can connect. By default URLs normalize to `https://`, and entering `http://` triggers a prominent warning banner plus an explicit confirmation dialog before saving or sending.
 
 ## Install
 
