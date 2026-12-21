@@ -64,7 +64,7 @@ const BAD = 'http://127.0.0.1:' + badServer.address().port;
   const j = await r.json();
   assert.equal(j.ok, true);
   assert.equal(j.mode, 'api');
-  assert.deepEqual(j.endpoints, ['/v1/models', '/v1/chat/completions']);
+  assert.deepEqual(j.endpoints, ['/v1/models', '/v1/chat/completions', '/v1/audio/speech']);
   console.log('  ✓ /health: ok, mode=api, endpoints listed');
 }
 
