@@ -7,7 +7,7 @@ Streaming answers · GPT / Claude / Mistral · image generation · photo vision 
 
 <p align="center">
   <a href="README.ru.md">🇷🇺 README на русском</a>&nbsp;·&nbsp;
-  <a href="serverless/README.md">☁️ Telegram Serverless variant</a>&nbsp;·&nbsp;
+  <a href="#openai-compatible-api-no-telegram-token-needed">🔌 OpenAI-compatible API</a>&nbsp;·&nbsp;
   <a href="LICENSE">MIT</a>
 </p>
 
@@ -54,10 +54,10 @@ Streaming answers · GPT / Claude / Mistral · image generation · photo vision 
                  └──────────────────┘
 ```
 
-- **`bot/`** — the actual bot logic. It runs **unchanged** on both Telegram's Serverless cloud (see [`serverless/`](serverless/README.md)) and any VPS; only two lines are patched for VPS life (marked `[VPS port patch]`).
-- **`platform/sdk/`** — a thin compatibility layer that implements the cloud platform's `sdk` module for Node.js: `api` → Bot API over HTTPS (with multipart file uploads), `db` → SQLite via the built-in `node:sqlite`, `fetch` → global fetch. This is what makes the same code run in both places.
-- **`web/`** — the Mini App frontend. It already speaks both transports: the platform's `Serverless.call` in the cloud, and plain `POST /api/settings` with a signed `initData` header when self-hosted.
-- **`api.js`** — an optional Telegram-free entrypoint: the same `bot/lib/duckai.js` protocol client behind an OpenAI-compatible HTTP server (`/v1/chat/completions`, `/v1/models`, `/health`). No `BOT_TOKEN`, no DB — see [OpenAI-compatible API](#openai-compatible-api-no-telegram-token-needed).
+- **`bot/`** — the actual bot logic, running on any VPS with Node.js (≥ 22.5).
+- **`platform/sdk/`** — a thin adapter layer: `api` → Bot API over HTTPS (with multipart file uploads), `db` → SQLite via the built-in `node:sqlite`, `fetch` → global fetch (HTTP/2-capable via `bot/lib/duckai.js`).
+- **`web/`** — the Mini App frontend (`POST /api/settings` with a signed `initData` header when self-hosted).
+- **`api.js`** — an optional Telegram-free entrypoint: the same `bot/lib/duckai.js` protocol client behind an OpenAI-compatible HTTP server (`/v1/chat/completions`, `/v1/models`, `/v1/audio/speech`, `/health`). No `BOT_TOKEN`, no DB — see [OpenAI-compatible API](#openai-compatible-api-no-telegram-token-needed).
 
 ## Quick start (Docker)
 
@@ -98,7 +98,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now duckai
 journalctl -u duckai -f
 ```
 
-> Get the token from **@BotFather → your bot → API Token**. Use a bot token of a bot you control; don't run this and the Serverless copy on the same token at the same time (the VPS build removes the webhook on boot — last one started wins).
+> Get the token from **@BotFather → your bot → API Token**. Use a bot token of a bot you control; don't run two polling instances on the same token at the same time.
 
 ## OpenAI-compatible API (no Telegram token needed)
 
@@ -127,6 +127,7 @@ curl http://localhost:8081/v1/chat/completions \
 | `GET /v1/models` | Live free model list from duck.ai (`free: false` restricted models filtered; static fallback) |
 | `GET /v1/models/:id` | Single model metadata (`404 model_not_found` if absent) |
 | `POST /v1/chat/completions` | Chat completion, `stream: true/false` — SSE chunks in the OpenAI format |
+| `POST /v1/audio/speech` | Optional TTS proxy via local Piper (`PIPER_URL`, default `http://127.0.0.1:5000`); returns `audio/wav` |
 | `GET /health` | Liveness probe (also used by the Docker healthcheck) |
 
 OpenAI client compatibility (`baseURL = http://localhost:8081/v1`, any `apiKey` unless `API_KEY` is set):
@@ -143,6 +144,7 @@ Extensions beyond the OpenAI schema, all optional:
 | `reasoning_effort` | duck.ai reasoning effort (`none`/`low`/`medium`). Unsupported client values (`minimal`/`high`/`xhigh`/`max`) are clamped to `model.efforts` by default (`STRICT_MODELS=1` enforces strict `400`). Omitted → model default |
 | `web_search: true` | duck.ai WebSearch tool |
 | `image: true` | duck.ai GenerateImage tool — the response carries `message.images: ["data:image/…;base64,…"]` (known to work with the GPT models; the bot's default for `/img` is `gpt-6-luna`) |
+| `audio: true` | Optional Duo mode (non-stream): synthesizes the reply via local Piper (`PIPER_URL`) and returns `audio_b64` + `audio_format: "wav"` in the same response (1 HTTP round-trip — ideal for Wear OS / mobile clients) |
 
 Set `API_KEY` (in `.env` for the Docker profile — compose picks it up automatically — or in the environment) to require `Authorization: Bearer <API_KEY>` (or `x-api-key`); leave it empty only on a trusted network. Set `PERSIST_TOKENS=1` (or `DATA_DIR`) to cache challenge tokens in a dedicated `DATA_DIR/duck-api.db`, and `STRICT_MODELS=1` to disable model aliasing/fallback.
 
@@ -206,6 +208,7 @@ Fail-closed by design: a proxy failure fails the request — there is **no silen
 | `API_KEYS` | — | Multiple bearer keys, comma-separated (`API_KEYS=k1,k2`); each gets its own rate-limit bucket |
 | `RATE_LIMIT_RPM` | — | Per-key requests per minute for the API (default `30`, `0` disables). Over the limit → HTTP 429 + `Retry-After` |
 | `PROXY_URL` | — | Forward proxy for ALL duck.ai traffic: `http(s)://` (CONNECT) or `socks5://` (WARP: `socks5://127.0.0.1:40000`). Fail-closed, no direct fallback |
+| `PIPER_URL` | — | Local Piper TTS server URL for `/v1/audio/speech` and Duo `audio: true` (default `http://127.0.0.1:5000`) |
 
 ### Mini App over HTTPS (optional)
 
@@ -248,7 +251,7 @@ Solved tokens, frontend versions and protocol counters are persisted in SQLite (
 
 | Symptom | Meaning / fix |
 |---|---|
-| `getUpdates conflict: another getUpdates/webhook instance is running` | The Serverless copy of this bot is still deployed on the same token. Stop one of them. |
+| `getUpdates conflict: another getUpdates/webhook instance is running` | Another instance is still polling the same bot token. Stop one of them. |
 | `Telegram auth failed: Unauthorized` | Wrong `BOT_TOKEN` — re-check @BotFather. |
 | 418/429 messages in chat | duck.ai is rate-limiting; the bot retries with fresh tokens automatically. If it persists, wait a few minutes. |
 | `502` from `/v1/chat/completions` on builds before v1.3.0 | Every duck.ai HTTP error was mapped to 502, including the 400 duck.ai returns for `role: "system"`. Fixed in v1.3.0: system/developer prompts are folded into the first user turn. |
@@ -257,13 +260,13 @@ Solved tokens, frontend versions and protocol counters are persisted in SQLite (
 | `headless-duckapi needs SQLite…` at boot | Your Node lacks `node:sqlite` (needs ≥ 22.5; on 22.x run `node --experimental-sqlite app.js`) and `better-sqlite3` failed to install. Upgrade Node or `npm install better-sqlite3`. |
 | Bot is silent in groups | By design: privacy mode + group messages are answered on commands only. |
 
-## Running on Telegram Serverless instead
+## Why HTTP/2 matters (no Telegram Serverless)
 
-The same bot was originally built for (and still runs on) Telegram's free Serverless platform — no VPS needed at all. The pristine cloud project lives in [`serverless/`](serverless/README.md) with deploy instructions (`tgcloud push && tgcloud migrate --safe`).
+`duck.ai` now requires **HTTP/2 (ALPN)** for chat requests — plain HTTP/1.1 clients are rejected with `HTTP 418 ERR_BN_LIMIT`. Because of this, **Telegram Serverless is no longer supported** (that platform lacks outbound HTTP/2 support). Run `headless-duckapi` on a regular VPS / Docker container with Node.js ≥ 22.5, or directly on Android / Wear OS via the lightweight **[`duckwatch/`](duckwatch/README.md)** client (~1.1 MB APK with embedded QuickJS + OkHttp HTTP/2, RU/EN UI, OpenAI-compatible server mode, Duo Piper TTS, ElevenLabs & Fish Audio).
 
 ## Credits & license
 
 - Protocol basis: [aurora-develop/Duck2api](https://github.com/aurora-develop/Duck2api)
-- Built for the Telegram Serverless platform; VPS port, challenge hardening, image generation and metrics
+- VPS port, HTTP/2 transport, challenge hardening, image generation and metrics
 - Community fork contributions credited in v1.4.0: [@BenjiThatFoxGuy](https://github.com/BenjiThatFoxGuy), [@if1y](https://github.com/if1y), and [@francyfox](https://github.com/francyfox)
 - MIT — see [LICENSE](LICENSE)

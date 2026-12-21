@@ -482,6 +482,63 @@ async function handleModelById(res, modelId, getModels) {
   return sendJson(res, 200, modelPayload(hit, Math.floor(Date.now() / 1000)));
 }
 
+
+const PIPER_URL = process.env.PIPER_URL || 'http://127.0.0.1:5000';
+
+function cleanForSpeech(s) {
+  return String(s || '')
+    .replace(/<citation[^>]*>[\s\S]*?<\/citation>/gi, '')
+    .replace(/<citation[^>]*\/?>/gi, '')
+    .replace(/\\\(|\\\)|\\\[|\\\]/g, '')
+    .replace(/\\times/g, '×').replace(/\\cdot/g, '·')
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/\*\*|__/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function synthesizePiper(text) {
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), 15000);
+  try {
+    const r = await fetch(PIPER_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: cleanForSpeech(text).slice(0, 2000) }),
+      signal: ac.signal,
+    });
+    if (!r.ok) {
+      const msg = await r.text().catch(() => '');
+      throw new Error('piper HTTP ' + r.status + (msg ? ': ' + msg.slice(0, 120) : ''));
+    }
+    return Buffer.from(await r.arrayBuffer());
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function handleAudioSpeech(req, res) {
+  let body;
+  try {
+    body = JSON.parse((await readBody(req, MAX_BODY)).toString('utf8') || '{}');
+  } catch (e) {
+    return sendError(res, 400, 'invalid JSON body: ' + (e && e.message ? e.message : e));
+  }
+  const input = String((body && (body.input || body.text)) || '').trim();
+  if (!input) return sendError(res, 400, 'input text is required');
+  try {
+    const wav = await synthesizePiper(input);
+    res.writeHead(200, {
+      'content-type': 'audio/wav',
+      'content-length': String(wav.length),
+      'cache-control': 'no-store',
+    });
+    return res.end(wav);
+  } catch (e) {
+    return sendError(res, 503, 'TTS unavailable: ' + ((e && e.message) || e), 'api_error');
+  }
+}
+
 async function handleChatCompletions(req, res, ctx) {
   const { getModels, chat, fetchFn, meta, strict, restrictedUntil, allowPrivateImageUrls } = ctx;
   const status = (s) => { if (meta) meta.status = s; return s; };
@@ -549,7 +606,18 @@ async function handleChatCompletions(req, res, ctx) {
       }
       const promptTokens = estimateTokens(JSON.stringify(messages));
       const completionTokens = estimateTokens(text);
+      const extraAudio = {};
+      if (body.audio === true && text.trim()) {
+        try {
+          const wav = await synthesizePiper(text);
+          extraAudio.audio_b64 = wav.toString('base64');
+          extraAudio.audio_format = 'wav';
+        } catch (ae) {
+          extraAudio.audio_error = (ae && ae.message) || String(ae);
+        }
+      }
       return sendJson(res, status(200), {
+        ...extraAudio,
         id,
         object: 'chat.completion',
         created,
@@ -773,7 +841,7 @@ export function startApiServer(opts = {}) {
           service: 'headless-duckapi',
           mode: 'api',
           uptime_s: Math.floor((Date.now() - startedAt) / 1000),
-          endpoints: ['/v1/models', '/v1/chat/completions'],
+          endpoints: ['/v1/models', '/v1/chat/completions', '/v1/audio/speech'],
           auth: apiKeys.length ? 'bearer' : 'open',
           persistence: store ? 'sqlite' : 'memory',
           strict_models: strict,
@@ -791,6 +859,12 @@ export function startApiServer(opts = {}) {
         return;
       }
 
+      if (pathname === '/v1/audio/speech' && req.method === 'POST') {
+        await handleAudioSpeech(req, res);
+        done(res.statusCode || 200);
+        return;
+      }
+
       if (pathname === '/v1/chat/completions' && req.method === 'POST') {
         const meta = {};
         await handleChatCompletions(req, res, {
@@ -802,7 +876,7 @@ export function startApiServer(opts = {}) {
 
       done(404);
       return sendError(res, 404, 'unknown endpoint: ' + req.method + ' ' + pathname +
-        ' (available: GET /v1/models, POST /v1/chat/completions, GET /health)', 'invalid_request_error', 'not_found');
+        ' (available: GET /v1/models, POST /v1/chat/completions, POST /v1/audio/speech, GET /health)', 'invalid_request_error', 'not_found');
     } catch (e) {
       done(500);
       try { sendError(res, 500, 'internal error: ' + ((e && e.message) || e), 'api_error'); } catch (e2) { /* headers sent */ }

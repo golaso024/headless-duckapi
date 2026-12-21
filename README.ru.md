@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="README.md">🇬🇧 English README</a>&nbsp;·&nbsp;
-  <a href="serverless/README.md">☁️ Вариант для Telegram Serverless</a>&nbsp;·&nbsp;
+  <a href="#openai-совместимый-api-без-токен-бота">🔌 OpenAI-совместимый API</a>&nbsp;·&nbsp;
   <a href="https://habr.com/ru/articles/1097568/">📖 Разбор протокола на Хабре</a>&nbsp;·&nbsp;
   <a href="LICENSE">MIT</a>
 </p>
@@ -58,10 +58,10 @@
                  └──────────────────┘
 ```
 
-- **`bot/`** — сама логика бота. Один и тот же код работает **без изменений** и в облаке Telegram Serverless (см. [`serverless/`](serverless/README.md)), и на любом VPS; под VPS затронуты ровно две строки (помечены `[VPS port patch]`).
-- **`platform/sdk/`** — тонкий слой совместимости, реализующий облачный модуль `sdk` для Node.js: `api` → Bot API по HTTPS (с multipart-загрузкой файлов), `db` → SQLite через встроенный `node:sqlite`, `fetch` → глобальный fetch. Именно поэтому один и тот же код живёт в обоих местах.
-- **`web/`** — фронтенд Mini App. Он изначально умеет оба транспорта: `Serverless.call` платформы в облаке и обычный `POST /api/settings` с подписанным `initData` при самостоятельном хостинге.
-- **`api.js`** — опциональный вход без Telegram: тот же клиент протокола `bot/lib/duckai.js` за OpenAI-совместимым HTTP-сервером (`/v1/chat/completions`, `/v1/models`, `/health`). Без `BOT_TOKEN` и БД — см. [OpenAI-совместимый API](#openai-совместимый-api-без-токен-бота).
+- **`bot/`** — сама логика бота, работает на любом VPS с Node.js (≥ 22.5).
+- **`platform/sdk/`** — тонкий слой-адаптер: `api` → Bot API по HTTPS (с multipart-загрузкой файлов), `db` → SQLite через встроенный `node:sqlite`, `fetch` → глобальный fetch (HTTP/2 через `bot/lib/duckai.js`).
+- **`web/`** — фронтенд Mini App (`POST /api/settings` с подписанным `initData` при самостоятельном хостинге).
+- **`api.js`** — опциональный вход без Telegram: тот же клиент протокола `bot/lib/duckai.js` за OpenAI-совместимым HTTP-сервером (`/v1/chat/completions`, `/v1/models`, `/v1/audio/speech`, `/health`). Без `BOT_TOKEN` и БД — см. [OpenAI-совместимый API](#openai-совместимый-api-без-токен-бота).
 
 ## Быстрый старт (Docker)
 
@@ -102,7 +102,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now duckai
 journalctl -u duckai -f
 ```
 
-> Токен — в **@BotFather → твой бот → API Token**. Запускай либо эту копию, либо Serverless-копию на одном токене, но не обе сразу (при старте VPS-версия удаляет webhook — побеждает та, что запущена последней).
+> Токен — в **@BotFather → твой бот → API Token**. Не запускай две копии бота на одном токене одновременно.
 
 ## OpenAI-совместимый API (без токен-бота)
 
@@ -130,6 +130,7 @@ curl http://localhost:8081/v1/chat/completions \
 |---|---|
 | `GET /v1/models` | Живой список моделей с duck.ai (статический фолбэк, если duck.ai недоступен) |
 | `POST /v1/chat/completions` | Chat completion, `stream: true/false` — SSE-чанки в формате OpenAI |
+| `POST /v1/audio/speech` | Опциональный прокси синтеза речи через локальный Piper (`PIPER_URL`, по умолч. `http://127.0.0.1:5000`); отдаёт `audio/wav` |
 | `GET /health` | Проба живости (её же использует Docker healthcheck) |
 
 Совместимость с OpenAI-клиентами (`baseURL = http://localhost:8081/v1`, `apiKey` — любой, если не задан `API_KEY`):
@@ -146,6 +147,7 @@ curl http://localhost:8081/v1/chat/completions \
 | `reasoning_effort: "none" / "low" / "medium"` | reasoning effort duck.ai (валидируется по модели — получишь внятный 400 вместо невнятного от duck.ai). Не указан → берётся дефолт модели (`none`, если модель его поддерживает, `low` для `tinfoil/gpt-oss-120b`) |
 | `web_search: true` | тул WebSearch duck.ai |
 | `image: true` | тул GenerateImage duck.ai — в ответе появится `message.images: ["data:image/…;base64,…"]` (работает на GPT-моделях; дефолт `/img` у бота — `gpt-6-luna`) |
+| `audio: true` | опциональный Duo-режим (non-stream): синтезирует ответ через локальный Piper (`PIPER_URL`) и возвращает `audio_b64` + `audio_format: "wav"` в том же JSON-ответе (1 HTTP-запрос — идеально для Wear OS и мобильных клиентов) |
 
 Задай `API_KEY` (в `.env` — compose подхватит сам — или в переменных окружения), чтобы требовать `Authorization: Bearer <API_KEY>`; пустое значение оставляй только в доверенной сети.
 
@@ -207,6 +209,7 @@ DISCORD_BOT_TOKEN=… DISCORD_CLIENT_ID=… node discord.js
 | `API_KEYS` | — | Несколько Bearer-ключей через запятую (`API_KEYS=k1,k2`); у каждого свой бакет лимита |
 | `RATE_LIMIT_RPM` | — | Запросов в минуту на ключ для API (по умолчанию `30`, `0` выключает). Превышение → HTTP 429 + `Retry-After` |
 | `PROXY_URL` | — | Форвард-прокси для ВСЕГО трафика к duck.ai: `http(s)://` (CONNECT) или `socks5://` (WARP: `socks5://127.0.0.1:40000`). Fail-closed, без прямого фолбэка |
+| `PIPER_URL` | — | Адрес локального Piper TTS для `/v1/audio/speech` и Duo `audio: true` (по умолчанию `http://127.0.0.1:5000`) |
 | `DISCORD_BOT_TOKEN` | — | Токен бота Discord (discord.com/developers → Bot). Задан → `node discord.js` поднимает Discord-бота |
 | `DISCORD_CLIENT_ID` | — | Application id из developer portal (для регистрации slash-команд `/ask` `/duo` `/models`) |
 
@@ -254,7 +257,7 @@ node app.js setup                            # переприменить опи
 
 | Симптом | Что это / что делать |
 |---|---|
-| `getUpdates conflict: another getUpdates/webhook instance is running` | Serverless-копия этого бота всё ещё задеплоена на тот же токен. Останови одну из копий. |
+| `getUpdates conflict: another getUpdates/webhook instance is running` | Другая копия бота всё ещё опрашивает тот же токен. Останови одну из копий. |
 | `Telegram auth failed: Unauthorized` | Неверный `BOT_TOKEN` — сверься с @BotFather. |
 | 418/429 в чате | duck.ai режет частоту; бот сам ретраит со свежими токенами. Если повторяется — подожди пару минут. |
 | `502` от `/v1/chat/completions` на сборках до v1.3.0 | Любая HTTP-ошибка duck.ai отдавалась как 502, включая 400 на `role: "system"`. Починено в v1.3.0: system/developer склеиваются с первым user-сообщением. |
@@ -263,13 +266,13 @@ node app.js setup                            # переприменить опи
 | `headless-duckapi needs SQLite…` на старте | В твоём Node нет `node:sqlite` (нужен ≥ 22.5; на 22.x запускай `node --experimental-sqlite app.js`), а `better-sqlite3` не собрался. Обнови Node или `npm install better-sqlite3`. |
 | Бот молчит в группах | Так задумано: privacy mode + в группах отвечают только команды. |
 
-## Или на Telegram Serverless
+## Почему нужен HTTP/2 (без Telegram Serverless)
 
-Тот же бот изначально написан под бесплатную платформу Telegram Serverless — VPS вообще не нужен. Нетронутый облачный проект лежит в [`serverless/`](serverless/README.md) с инструкцией деплоя (`tgcloud push && tgcloud migrate --safe`).
+`duck.ai` требует **HTTP/2 (ALPN)** для запросов к чату — обычные HTTP/1.1-клиенты получают `HTTP 418 ERR_BN_LIMIT`. Из-за отсутствия поддержки исходящего HTTP/2 **платформа Telegram Serverless больше не поддерживается**. Запускай `headless-duckapi` на обычном VPS / в Docker (Node.js ≥ 22.5) либо напрямую на Android / Wear OS через лёгкий клиент **[`duckwatch/`](duckwatch/README.md)** (~1.1 МБ APK со встроенным QuickJS, OkHttp HTTP/2, RU/EN интерфейсом, Duo Piper TTS, ElevenLabs и Fish Audio).
 
 ## Кредиты и лицензия
 
 - Основа протокола: [aurora-develop/Duck2api](https://github.com/aurora-develop/Duck2api)
-- Написан под платформу Telegram Serverless; VPS-порт, хардненинг челленджа, генерация картинок и метрики
+- VPS-порт, HTTP/2-транспорт, хардненинг челленджа, генерация картинок и метрики
 - Вклад и идеи из форков в v1.4.0: [@BenjiThatFoxGuy](https://github.com/BenjiThatFoxGuy), [@if1y](https://github.com/if1y), [@francyfox](https://github.com/francyfox)
 - MIT — см. [LICENSE](LICENSE)

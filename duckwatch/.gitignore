@@ -1,0 +1,22 @@
+# Build artifacts & local toolchains
+build/
+out/
+lib/
+ndk/
+android-*/
+toolchain/
+duckjs_cli
+
+# Binaries & signing keys
+*.apk
+*.idsig
+*.so
+*.keystore
+*.jks
+*.log
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
