@@ -11,7 +11,7 @@
 ## Два режима работы
 
 1. **`МИК: ЧАСЫ` (локально, без сервера и API-ключей)**
-   - Ядро [`assets/duckai.js`](assets/duckai.js) выполняется прямо на устройстве внутри встроенного **QuickJS** (`libduckjs.so`).
+   - Используется общее ядро [`../bot/lib/duckai.js`](../bot/lib/duckai.js), выполняемое прямо на устройстве внутри встроенного **QuickJS `2026-06-04`** (`libduckjs.so`).
    - Все сетевые вызовы идут через **OkHttp (HTTP/2 ALPN)** — обязательное требование `duck.ai` (HTTP/1.1 получает `418 ERR_BN_LIMIT`).
    - Персистентный кэш метаданных и токена в `SharedPreferences` (экономит ОЗУ, трафик и избегает лишних запросов — на тёплом кэше улетает **1 запрос вместо 4**).
    - Умная пауза при `HTTP 429` (`Retry-After` / экспоненциальный откат), fail-fast на `401/403/404/429/451`, мягкий интервал 3 с между запросами и авто-откат без истории при `HTTP 400`.
@@ -38,8 +38,6 @@
 
 ```text
 duckjs.c                         мост QuickJS <-> JNI (libduckjs.so) / CLI (libcurl h2)
-quickjs-2024-01-13/              исходники QuickJS (MIT)
-assets/duckai.js                 портабельное ядро протокола duck.ai
 res/                             адаптивная иконка-утка (XML-вектор)
 AndroidManifest.xml              манифест (minSdk 26, targetSdk 28)
 src/com/golaso/duckwatch/
@@ -48,18 +46,20 @@ src/com/golaso/duckwatch/
   Prefs.java                     SharedPreferences (сервер, TTS, подтверждение HTTP)
   TtsClient.java                 внешний TTS + каталог ElevenLabs (кэш 24 ч)
   L.java                         автолокализация RU / EN (Locale.getDefault())
-jars/                            okhttp 3.14.9, okio, jsr305, ecj
+jars/                            okhttp 3.14.9, okio 1.17.6, jsr305 3.0.2
 scripts/                         build_duckjs.sh, build_duckwatch.sh, setup-toolchain.sh
 ```
 
+> `quickjs-2026-06-04/` скачивается (с проверкой SHA-256) через `scripts/setup-toolchain.sh` — распаковываются только нужные исходники; `duckai.js` копируется из `../bot/lib/duckai.js` в `build/assets/duckai.js` при сборке.
+
 ## Сборка (Linux x86_64)
 
-Требования: JDK 17+, `gcc`, `libcurl-dev`, `unzip`, `curl`, `zip`.
+Требования: JDK 17+ (`javac`), `gcc`, `libcurl-dev`, `xz-utils`, `unzip`, `curl`, `zip`.
 
 ```bash
-bash scripts/setup-toolchain.sh      # скачивает build-tools r34, android-34 и NDK r27c с dl.google.com
+bash scripts/setup-toolchain.sh      # скачивает build-tools r34, android-34, NDK r27c и QuickJS 2026-06-04 (SHA-256)
 bash scripts/build_duckjs.sh         # собирает libduckjs.so (arm64-v8a + armeabi-v7a, -lm, 16-КБ align)
-bash scripts/build_duckwatch.sh      # собирает и подписывает out/DuckWatch.apk
+bash scripts/build_duckwatch.sh      # копирует ../bot/lib/duckai.js, собирает и подписывает out/DuckWatch.apk
 ```
 
 > Важно: обе Android-сборки в `scripts/build_duckjs.sh` используют `-lm` (QuickJS требует `libm.so`) и `-Wl,-z,max-page-size=16384` (поддержка устройств с 16-КБ страницами памяти Android 15+).
@@ -68,6 +68,7 @@ bash scripts/build_duckwatch.sh      # собирает и подписывае�
 
 - **Хранение ключей:** Server URL и API-ключи (для `МИК: СЕРВЕР`, ElevenLabs и Fish Audio) лежат в `SharedPreferences` с флагом `MODE_PRIVATE`, без Android Keystore — разумный компромисс для лёгкого личного APK на обычном нерутованном устройстве.
 - **`usesCleartextTraffic="true"`:** Включён глобально в `AndroidManifest.xml`, чтобы работали локальные `http://`-серверы в домашней сети (Ollama, LM Studio, Piper). По умолчанию адреса дополняются до `https://`, а ввод `http://` включает заметное предупреждение и требует явного подтверждения перед сохранением и отправкой.
+- **OkHttp `3.14.9` (`CVE-2021-0341`):** Оставлен осознанно как последний чисто Java-релиз, чтобы не тащить `kotlin-stdlib` (~1.2 МБ) в APK весом ~1 МБ. `okio` обновлён до `1.17.6` (`CVE-2023-3635` закрыт).
 
 ## Установка
 
@@ -76,6 +77,5 @@ bash scripts/build_duckwatch.sh      # собирает и подписывае�
 ## Лицензии
 
 - Код DuckWatch: MIT
-- QuickJS (`quickjs-2024-01-13/`): MIT
+- QuickJS (`2026-06-04`, скачивается `setup-toolchain.sh`): MIT
 - OkHttp / Okio / JSR-305: Apache-2.0
-- ECJ: EPL-2.0

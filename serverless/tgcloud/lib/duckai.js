@@ -1251,7 +1251,13 @@ export async function getFeMeta(fetchFn, opts = {}) {
     let html;
     try {
       const res = await f('https://duck.ai/', { method: 'GET', headers });
-      if (!res.ok) throw new Error('fe-version: HTTP ' + res.status);
+      if (!res.ok) {
+        const err = new Error('fe-version: HTTP ' + res.status);
+        err.status = res.status;
+        const ra = parseRetryAfter(res.headers.get('retry-after'));
+        if (ra != null) err.retryAfter = ra;
+        throw err;
+      }
       html = await res.text();
     } catch (e) {
       // fe meta fetch failed (network drop / rate limit) — fall back to the
@@ -1411,7 +1417,7 @@ async function makeDurableStream() {
 // stats (optional) — { bump(field, n?) } — feeds bot metrics: solves,
 // fallbacks, 418/429 hits, retries, successes.
 // ----------------------------------------------------------------------------
-export async function chat({ model, messages, effort = 'none', webSearch = false, image = false, fetchFn, signal, onDelta, onImageEvent, store, stats, logger, retry429 = false }) {
+export async function chat({ model, messages, effort = 'none', webSearch = false, image = false, fetchFn, signal, onDelta, onImageEvent, store, maxRetries = 3, stats, logger, retry429 = false }) {
   const f = fetchFn || duckaiFetch;
   const log = logger || console;
   const bump = (k, n) => { try { if (stats && stats.bump) stats.bump(k, n); } catch (e) {} };
@@ -1442,7 +1448,7 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
     durableStream: await makeDurableStream(),
   };
 
-  const maxRetries = 3;
+  let droppedHistory = false;
   let lastErr = null;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -1458,7 +1464,14 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
       const meta = await getFeMeta(fetchFn, { store, logger: log });
       feVersion = meta.feVersion;
       stack = meta.stack || STACK;
-    } catch (e) { /* fall back to the built-in stack */ }
+    } catch (e) {
+      const gst = e && e.status;
+      if (gst === 451 || (!allowRetry429 && (gst === 429 || /HTTP 429/.test(String((e && e.message) || e))))) {
+        lastErr = e;
+        break;
+      }
+      /* fall back to the built-in stack */
+    }
 
     let token;
     try {
@@ -1468,8 +1481,11 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
       lastErr = e;
       bump('duck_status_err');
       if (log && log.warn) log.warn('[duckai] status/token failed (attempt ' + (attempt + 1) + '): ' + (e && e.message ? e.message : e));
-      if (!allowRetry429 && ((e && e.status === 429) || /HTTP 429/.test(String((e && e.message) || e)))) break;
-      await sleep(700 * (attempt + 1));
+      const st = e && e.status;
+      const noRetry = st === 401 || st === 403 || st === 404 || st === 451
+        || (!allowRetry429 && (st === 429 || /HTTP 429/.test(String((e && e.message) || e))));
+      if (noRetry) break;
+      if (attempt < maxRetries) await sleep(700 * (attempt + 1));
       continue;
     }
 
@@ -1536,13 +1552,22 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
           (retryAfter != null ? ', retry-after ' + retryAfter + 's' : ''));
       }
       await clearStoredToken(store, fetchFn);
-      await sleep(500 * (attempt + 1));
+      if (attempt < maxRetries) await sleep(500 * (attempt + 1));
       continue;
     }
     if (!res.ok) {
       let detail = '';
       try { detail = (await res.text()).slice(0, 300); } catch (e) {}
       bump('duck_http_' + res.status);
+      let shortDetail = detail;
+      if (detail && detail.trim().startsWith('{')) {
+        try {
+          const parsed = JSON.parse(detail);
+          const msg = (typeof parsed.error === 'string' ? parsed.error : (parsed.error && parsed.error.message))
+            || parsed.type || parsed.message || '';
+          if (msg) shortDetail = String(msg).slice(0, 180);
+        } catch (e) {}
+      }
       // 400 = model rejected the reasoning effort — step it down and retry
       // (medium -> low -> none) before giving up.
       if (res.status === 400 && body.reasoningEffort === 'medium') {
@@ -1557,8 +1582,20 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
         if (log && log.warn) log.warn('[duckai] 400 on low effort -> retry with none');
         continue;
       }
-      const err = new Error('duck.ai chat HTTP ' + res.status + ': ' + detail);
+      // 400 with multi-turn history: drop history once and retry with only the last user message
+      if (res.status === 400 && !droppedHistory && body.messages.length > 1) {
+        const lastUser = body.messages.slice().reverse().find((m) => m.role === 'user');
+        if (lastUser) {
+          droppedHistory = true;
+          body.messages = [lastUser];
+          bump('duck_history_dropped');
+          if (log && log.warn) log.warn('[duckai] 400 with history -> retry with last user message only');
+          continue;
+        }
+      }
+      const err = new Error('duck.ai chat HTTP ' + res.status + (shortDetail ? ': ' + shortDetail : ''));
       err.status = res.status;
+      err.detail = shortDetail;
       throw err;
     }
 

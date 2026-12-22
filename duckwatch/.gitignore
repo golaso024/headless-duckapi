@@ -5,6 +5,8 @@ lib/
 ndk/
 android-*/
 toolchain/
+quickjs-*/
+assets/duckai.js
 duckjs_cli
 
 # Binaries & signing keys

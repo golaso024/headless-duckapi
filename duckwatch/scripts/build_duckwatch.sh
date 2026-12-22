@@ -1,30 +1,40 @@
 #!/bin/bash
-# Build DuckWatch.apk without Gradle: aapt2 + ecj + d8 + zipalign + apksigner
+# Build DuckWatch.apk without Gradle: aapt2 + javac + d8 + zipalign + apksigner
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 BTDIR="${BTDIR:-android-14}"
 AJ="${AJ:-android-34-ext11/android.jar}"
+JAVAC="${JAVAC:-javac}"
+DUCKAI_SRC="${DUCKAI_JS:-../bot/lib/duckai.js}"
 OUT_APK="${OUT_APK:-out/DuckWatch.apk}"
 
-rm -rf build/classes build/dex build/out
-mkdir -p build/classes build/dex build/out "$(dirname "$OUT_APK")"
+if [ ! -f "$DUCKAI_SRC" ]; then
+  echo "ERROR: duckai.js not found at '$DUCKAI_SRC' (set DUCKAI_JS=/path/to/duckai.js)" >&2
+  exit 1
+fi
 
-echo "== 1. compile java"
-OKCP="jars/okhttp-3.14.9.jar:jars/okio-1.17.5.jar:jars/jsr305-3.0.2.jar"
-java -jar jars/ecj.jar -nowarn -source 1.8 -target 1.8 -encoding UTF-8 \
+rm -rf build/classes build/dex build/out build/assets
+mkdir -p build/classes build/dex build/out build/assets "$(dirname "$OUT_APK")"
+
+echo "== 0. stage duckai.js ($DUCKAI_SRC)"
+cp "$DUCKAI_SRC" build/assets/duckai.js
+
+echo "== 1. compile java ($JAVAC)"
+OKCP="jars/okhttp-3.14.9.jar:jars/okio-1.17.6.jar:jars/jsr305-3.0.2.jar"
+"$JAVAC" -Xlint:-options -nowarn -source 1.8 -target 1.8 -encoding UTF-8 \
   -cp "$AJ:$OKCP" -d build/classes src/com/golaso/duckwatch/*.java
 
 echo "== 2. dex (d8)"
 java -cp "$BTDIR/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 \
   --lib "$AJ" --output build/dex $(find build/classes -name '*.class') \
-  jars/okhttp-3.14.9.jar jars/okio-1.17.5.jar jars/jsr305-3.0.2.jar
+  jars/okhttp-3.14.9.jar jars/okio-1.17.6.jar jars/jsr305-3.0.2.jar
 
 echo "== 3. compile & link resources (aapt2)"
 "$BTDIR/aapt2" compile --dir res -o build/out/res.zip
 "$BTDIR/aapt2" link -o build/out/base.apk -I "$AJ" \
-  --manifest AndroidManifest.xml -A assets -R build/out/res.zip \
+  --manifest AndroidManifest.xml -A build/assets -R build/out/res.zip \
   --min-sdk-version 26 --target-sdk-version 28
 
 echo "== 4. add classes.dex + native libs"

@@ -3,7 +3,8 @@
 #   android-14/          — build-tools r34 (aapt2, d8, apksigner, zipalign)
 #   android-34-ext11/    — платформа android.jar (API 34)
 #   ndk/android-ndk-r27c — NDK r27c (clang для libduckjs.so)
-# Если локальных toolchain/*.zip нет, всё скачивается напрямую с dl.google.com.
+#   quickjs-2026-06-04/  — минимальный набор исходников QuickJS (SHA-256 verified)
+# Если локальных архивов нет, всё скачивается напрямую (dl.google.com / bellard.org).
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -12,6 +13,19 @@ BT_URL="https://dl.google.com/android/repository/build-tools_r34-linux.zip"
 PLAT_URL="https://dl.google.com/android/repository/platform-34-ext11_r01.zip"
 NDK_URL="https://dl.google.com/android/repository/android-ndk-r27c-linux.zip"
 NDK_BIN=ndk/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/clang
+
+QJ_VER="2026-06-04"
+QJ_DIR="quickjs-${QJ_VER}"
+QJ_URL="https://bellard.org/quickjs/quickjs-${QJ_VER}.tar.xz"
+QJ_SHA256="b376e839b322978313d929fd20663b11ba58b75df5a46c126dd19ea2fa70ad2a"
+QJ_FILES=(
+  quickjs.c quickjs.h quickjs-atom.h quickjs-opcode.h
+  dtoa.c dtoa.h
+  cutils.c cutils.h list.h
+  libregexp.c libregexp.h libregexp-opcode.h
+  libunicode.c libunicode.h libunicode-table.h
+  LICENSE VERSION
+)
 
 if [ ! -d android-14 ]; then
   if [ -f toolchain/bt34.zip ]; then
@@ -64,8 +78,30 @@ if [ ! -x "$NDK_BIN" ]; then
   fi
 fi
 
+if [ ! -f "$QJ_DIR/quickjs.c" ] || [ ! -f "$QJ_DIR/dtoa.c" ]; then
+  TMP_TAR=""
+  if [ -n "$QJ_TAR" ] && [ -f "$QJ_TAR" ]; then
+    echo "== распаковка QuickJS ${QJ_VER} из $QJ_TAR"
+    TAR_PATH="$QJ_TAR"
+  else
+    echo "== скачивание QuickJS ${QJ_VER} с bellard.org"
+    TMP_TAR="_tmp_quickjs.tar.xz"
+    curl -L --fail -o "$TMP_TAR" "$QJ_URL"
+    TAR_PATH="$TMP_TAR"
+  fi
+  echo "${QJ_SHA256}  ${TAR_PATH}" | sha256sum -c -
+  rm -rf "$QJ_DIR"
+  EXTRACT_PATHS=()
+  for f in "${QJ_FILES[@]}"; do
+    EXTRACT_PATHS+=("${QJ_DIR}/${f}")
+  done
+  tar -xJf "$TAR_PATH" "${EXTRACT_PATHS[@]}"
+  [ -n "$TMP_TAR" ] && rm -f "$TMP_TAR"
+fi
+
 echo "== проверка"
 ls android-14/aapt2
 ls android-34-ext11/android.jar
 ls "$NDK_BIN"
+ls "$QJ_DIR/quickjs.c" "$QJ_DIR/dtoa.c"
 echo "Тулчейн готов. Дальше: bash scripts/build_duckjs.sh && bash scripts/build_duckwatch.sh"

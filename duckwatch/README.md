@@ -11,7 +11,7 @@ Built **without Gradle or Android Studio** — the final signed APK is only **~1
 ## Two Modes
 
 1. **`MIC: LOCAL` (on-device, no server or API keys required)**
-   - Runs [`assets/duckai.js`](assets/duckai.js) directly on the watch/phone inside embedded **QuickJS** (`libduckjs.so`).
+   - Runs the shared [`../bot/lib/duckai.js`](../bot/lib/duckai.js) core directly on the watch/phone inside embedded **QuickJS `2026-06-04`** (`libduckjs.so`).
    - All network calls go through **OkHttp (HTTP/2 ALPN)** — required by `duck.ai` (HTTP/1.1 clients get `418 ERR_BN_LIMIT`).
    - Persistent `SharedPreferences` cache for frontend metadata (25m) and solved challenge tokens (9m) — warm follow-ups send **1 request instead of 4**.
    - Smart `HTTP 429` cooldown (`Retry-After` / exponential backoff), fail-fast on `401/403/404/429/451`, 3s minimum request interval, and automatic retry without history on `HTTP 400`.
@@ -38,8 +38,6 @@ Built **without Gradle or Android Studio** — the final signed APK is only **~1
 
 ```text
 duckjs.c                         QuickJS <-> JNI bridge (libduckjs.so) / CLI (libcurl h2)
-quickjs-2024-01-13/              QuickJS sources (MIT)
-assets/duckai.js                 portable duck.ai protocol core
 res/                             adaptive pixel-duck launcher icon (XML vectors)
 AndroidManifest.xml              manifest (minSdk 26, targetSdk 28)
 src/com/golaso/duckwatch/
@@ -48,18 +46,20 @@ src/com/golaso/duckwatch/
   Prefs.java                     SharedPreferences (server, TTS, HTTP confirmation)
   TtsClient.java                 external TTS client + ElevenLabs 24h catalog cache
   L.java                         EN / RU auto-localization (Locale.getDefault())
-jars/                            okhttp 3.14.9, okio, jsr305, ecj
+jars/                            okhttp 3.14.9, okio 1.17.6, jsr305 3.0.2
 scripts/                         build_duckjs.sh, build_duckwatch.sh, setup-toolchain.sh
 ```
 
+> `quickjs-2026-06-04/` is downloaded (with pinned SHA-256) by `scripts/setup-toolchain.sh` with only the required C/header files extracted; `duckai.js` is staged from `../bot/lib/duckai.js` into `build/assets/duckai.js` at build time.
+
 ## Build (Linux x86_64)
 
-Requirements: JDK 17+, `gcc`, `libcurl-dev`, `unzip`, `curl`, `zip`.
+Requirements: JDK 17+ (`javac`), `gcc`, `libcurl-dev`, `xz-utils`, `unzip`, `curl`, `zip`.
 
 ```bash
-bash scripts/setup-toolchain.sh      # downloads build-tools r34, android-34 & NDK r27c from dl.google.com
+bash scripts/setup-toolchain.sh      # downloads build-tools r34, android-34, NDK r27c & QuickJS 2026-06-04 (SHA-256 verified)
 bash scripts/build_duckjs.sh         # builds libduckjs.so (arm64-v8a + armeabi-v7a, -lm, 16KB align)
-bash scripts/build_duckwatch.sh      # builds and signs out/DuckWatch.apk
+bash scripts/build_duckwatch.sh      # stages ../bot/lib/duckai.js, builds & signs out/DuckWatch.apk
 ```
 
 > Note: both Android targets in `scripts/build_duckjs.sh` link `-lm` (QuickJS uses `libm.so`) and pass `-Wl,-z,max-page-size=16384` for 16 KB page-size Android 15+ devices.
@@ -68,6 +68,7 @@ bash scripts/build_duckwatch.sh      # builds and signs out/DuckWatch.apk
 
 - **Credentials storage:** Server URL and API keys (for `MIC: SERVER` and ElevenLabs/Fish Audio TTS) are stored in `MODE_PRIVATE` `SharedPreferences`, not Android Keystore. Practical for a lightweight, sideloaded personal APK on non-rooted devices.
 - **`usesCleartextTraffic="true"`:** Declared globally in `AndroidManifest.xml` so self-hosted LAN `http://` servers (Ollama, LM Studio, Piper) can connect. By default URLs normalize to `https://`, and entering `http://` triggers a prominent warning banner plus an explicit confirmation dialog before saving or sending.
+- **OkHttp `3.14.9` (`CVE-2021-0341`):** Intentionally kept as the last pure-Java release to avoid pulling `kotlin-stdlib` (~1.2 MB) into a ~1 MB APK. `okio` is bumped to `1.17.6` (`CVE-2023-3635` fixed).
 
 ## Install
 
@@ -76,6 +77,5 @@ Download `DuckWatch.apk` from **Releases** (or build from source) and sideload o
 ## Licenses
 
 - DuckWatch source: MIT
-- QuickJS (`quickjs-2024-01-13/`): MIT
+- QuickJS (`2026-06-04`, fetched by `setup-toolchain.sh`): MIT
 - OkHttp / Okio / JSR-305: Apache-2.0
-- ECJ: EPL-2.0

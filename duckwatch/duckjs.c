@@ -84,6 +84,12 @@ static const char *GLUE =
 "for(var i=0;i<px.length;i++){var r=px[i];out.push(r.id+'|'+r.urlB+'|'+r.methodB+'|'+r.headersB+'|'+r.bodyB);}"
 "return b64encStr(out.join('\\n'));}"
 "function __run(optsB64){var o=JSON.parse(b64d(optsB64));o.fetchFn=__hostFetch;"
+"if(!o.store&&o.seedCache&&typeof o.seedCache==='object'){"
+"var mem=Object.assign({},o.seedCache);delete o.seedCache;"
+"o.store={get:function(k){return Promise.resolve(Object.prototype.hasOwnProperty.call(mem,k)?mem[k]:null);},"
+"set:function(k,v){if(v==null)delete mem[k];else mem[k]=v;"
+"return __hostFetch('https://duckwatch.local/__store__',{method:'POST',"
+"headers:{'content-type':'application/json'},body:JSON.stringify({k:k,v:v==null?null:v})}).catch(function(){});}};}"
 "duckai.chat(o).then(function(r){__result=r;},function(e){__error=String((e&&e.message)||e);});}"
 "function __resultB64(){"
 "if(globalThis.__result!==undefined)return b64encStr(JSON.stringify({ok:true,value:globalThis.__result}));"
@@ -575,11 +581,12 @@ int main(int argc, char **argv) {
 
     Duck *d = duck_new();
 
-    // путь к ядру: $DUCKAI_JS, иначе ./duckai.js, иначе ./assets/duckai.js
+    // путь к ядру: $DUCKAI_JS, иначе ./duckai.js, иначе ./assets/duckai.js, иначе ../bot/lib/duckai.js
     const char *core = getenv("DUCKAI_JS");
     if (!core) core = "duckai.js";
     FILE *f = fopen(core, "rb");
     if (!f) { core = "assets/duckai.js"; f = fopen(core, "rb"); }
+    if (!f) { core = "../bot/lib/duckai.js"; f = fopen(core, "rb"); }
     if (!f) { fprintf(stderr, "no duckai.js (укажи DUCKAI_JS=/путь/к/duckai.js)\n"); return 1; }
     fseek(f, 0, SEEK_END);
     long n = ftell(f);
