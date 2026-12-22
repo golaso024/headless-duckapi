@@ -20,10 +20,12 @@ echo "== JNI arm64-v8a"
 # max-page-size=16384: телефонам с 16-КБ страницами (Android 15+) 4-КБ ELF не грузится
 $NDKBIN/aarch64-linux-android26-clang -O2 -fwrapv -shared -fPIC -DBUILD_JNI -DCONFIG_VERSION=$QV -I$QJ \
   -Wl,-z,max-page-size=16384 duckjs.c $QS -o lib/arm64-v8a/libduckjs.so -lm
+$NDKBIN/llvm-strip --strip-unneeded lib/arm64-v8a/libduckjs.so
 
 echo "== JNI armeabi-v7a"
 $NDKBIN/armv7a-linux-androideabi26-clang -O2 -fwrapv -shared -fPIC -DBUILD_JNI -DCONFIG_VERSION=$QV -I$QJ -mfloat-abi=softfp -mfpu=neon \
   -Wl,-z,max-page-size=16384 duckjs.c $QS -o lib/armeabi-v7a/libduckjs.so -lm
+$NDKBIN/llvm-strip --strip-unneeded lib/armeabi-v7a/libduckjs.so
 
 echo "Готово:"
 ls -la out/duckjs_cli lib/arm64-v8a/libduckjs.so lib/armeabi-v7a/libduckjs.so

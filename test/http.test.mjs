@@ -2,7 +2,7 @@
 // needed (uses a fake bot token to SIGN initData, so the positive path is
 // covered too). The /api/settings happy path is intentionally not hit here:
 // it would call duck.ai over the network.
-import { rmSync, mkdirSync, writeFileSync, copyFileSync } from 'node:fs';
+import { rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import assert from 'node:assert/strict';
@@ -14,7 +14,7 @@ process.env.DATA_DIR = tmp;
 const FAKE_TOKEN = '123456789:TESTTOKEN_abcdefghijklmnopqrst';
 
 writeFileSync(path.join(tmp, 'web', 'index.html'), '<!doctype html><title>ok</title>');
-copyFileSync(new URL('../web/avatar.jpg', import.meta.url), path.join(tmp, 'web', 'avatar.jpg'));
+writeFileSync(path.join(tmp, 'web', 'avatar.jpg'), Buffer.from([0xFF, 0xD8, 0xFF, 0xD9]));
 
 const { verifyInitData, startHttpServer, pollLoop, drainChats } = await import('../app.js');
 
