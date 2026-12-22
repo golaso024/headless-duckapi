@@ -67,8 +67,7 @@
 - **`bot/lib/duckai.js`** — единый источник правды для протокола (~68 КБ, ноль зависимостей). Используется в `app.js`, `api.js`, `cli.js` и автоматически копируется в `duckwatch/` при сборке APK.
 - **`platform/sdk/`** — тонкий слой-адаптер: `api` → Bot API по HTTPS (с multipart-загрузкой файлов), `db` → SQLite через встроенный `node:sqlite`, `fetch` → глобальный fetch (HTTP/2 через `bot/lib/duckai.js`).
 - **`api.js`** — вход без Telegram: OpenAI-совместимый HTTP-сервер (`/v1/chat/completions`, `/v1/models`, `/v1/audio/speech`, `/health`).
-- **`duckwatch/`** — лёгкий клиент под Wear OS и Android (~704 КБ в git; QuickJS `2026-06-04` подтягивается по SHA-256 на этапе сборки).
-- **`serverless/`** — архивная копия для Telegram Serverless (синхронизирована с `bot/lib/duckai.js` ради тестов; см. [Почему нужен VPS / DuckWatch](#почему-нужен-http2-и-vps-без-telegram-serverless)).
+- **`duckwatch/`** — лёгкий клиент под Wear OS и Android (~175 КБ чистого текста в git; QuickJS `2026-06-04` и jar-библиотеки подтягиваются по SHA-256 на этапе сборки).
 
 ## Быстрый старт (Docker)
 
@@ -179,7 +178,7 @@ node cli.js --proxy socks5://127.0.0.1:40000
 - **`МИК: ЧАСЫ`** — выполняет общее ядро `bot/lib/duckai.js` прямо на устройстве внутри встроенного **QuickJS `2026-06-04`** (`libduckjs.so`, `arm64-v8a` + `armeabi-v7a`, `-lm`, 16-КБ выравнивание ELF, `llvm-strip`) поверх **OkHttp HTTP/2 (ALPN)**.
 - **`МИК: СЕРВЕР`** — подключается к любому OpenAI-совместимому серверу (`headless-duckapi` `api.js`, Ollama, LM Studio, OpenRouter), включая **Duo Piper TTS** (текст + WAV за 1 HTTP-запрос).
 - **RU / EN интерфейс**, выбор моделей + `FAST`/`THINK`, персистентный кэш, защита от 429, системный TTS + ElevenLabs (24-ч кэш каталога) + Fish Audio + свой Piper URL.
-- **Минимальный вес:** папка `duckwatch/` в git весит **~704 КБ** — QuickJS `2026-06-04` скачивается по SHA-256 через `setup-toolchain.sh`, а Java компилируется стандартным JDK `javac`.
+- **Минимальный вес:** папка `duckwatch/` в git весит **~175 КБ чистого текста** (ноль бинарников) — QuickJS `2026-06-04` и jar с Maven (`okhttp`, `okio`, `jsr305`) скачиваются по SHA-256 через `setup-toolchain.sh`, а Java компилируется стандартным JDK `javac`.
 
 Готовый APK — в **[Releases (`duckwatch-v0.14`)](https://github.com/golaso024/headless-duckapi/releases/tag/duckwatch-v0.14)**; подробности в [`duckwatch/README.ru.md`](duckwatch/README.ru.md).
 

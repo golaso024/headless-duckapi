@@ -6,6 +6,7 @@ ndk/
 android-*/
 toolchain/
 quickjs-*/
+jars/
 assets/duckai.js
 duckjs_cli
 

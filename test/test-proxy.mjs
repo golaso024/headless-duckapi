@@ -1,8 +1,8 @@
-// test-proxy.mjs — local proxy test harness for bot/lib/proxyfetch.js.
+// test/test-proxy.mjs — local proxy test harness for bot/lib/proxyfetch.js.
 //
-//   node test-proxy.mjs serve   — run local CONNECT :8888 + SOCKS5 :8889
-//   node test-proxy.mjs test    — duck.ai through both proxies (servers up)
-//   node test-proxy.mjs         — both: servers up, tests, exit
+//   node test/test-proxy.mjs serve   — run local CONNECT :8888 + SOCKS5 :8889
+//   node test/test-proxy.mjs test    — duck.ai through both proxies (servers up)
+//   node test/test-proxy.mjs         — both: servers up, tests, exit
 //
 // The "proxies" are dumb TCP relays: they prove that makeProxiedFetch
 // tunnels correctly end-to-end (handshake → request → SSE stream), they do
@@ -10,8 +10,8 @@
 
 import http from 'node:http';
 import net from 'node:net';
-import { makeProxiedFetch } from './bot/lib/proxyfetch.js';
-import { getFeVersion, chat as duckChat } from './bot/lib/duckai.js';
+import { makeProxiedFetch } from '../bot/lib/proxyfetch.js';
+import { getFeVersion, chat as duckChat } from '../bot/lib/duckai.js';
 
 const mode = process.argv[2] || '';
 

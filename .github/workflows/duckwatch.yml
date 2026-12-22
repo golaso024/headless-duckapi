@@ -41,6 +41,7 @@ jobs:
             duckwatch/android-34-ext11
             duckwatch/ndk
             duckwatch/quickjs-2026-06-04
+            duckwatch/jars
           key: duckwatch-tc-${{ hashFiles('duckwatch/scripts/setup-toolchain.sh') }}
 
       - name: Setup Android toolchain, NDK & QuickJS

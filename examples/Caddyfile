@@ -1,12 +1,12 @@
-# Example Caddyfile — automatic HTTPS for the Mini App (web_app buttons in
-# Telegram require a https:// URL). Caddy fetches certificates by itself.
+# Example Caddyfile — automatic HTTPS reverse proxy for api.js
+# (recommended when connecting DuckWatch MIC: SERVER or OpenAI clients remotely).
 #
 #   1. Point an A/AAAA DNS record of your domain at the VPS.
-#   2. Install caddy, replace the file contents of /etc/caddy/Caddyfile:
+#   2. Install Caddy and add to /etc/caddy/Caddyfile:
 #
 # duck.example.com {
-#     reverse_proxy 127.0.0.1:8080
+#     reverse_proxy 127.0.0.1:8081
 # }
 #
 #   3. systemctl reload caddy
-#   4. Set WEBAPP_URL=https://duck.example.com in .env and restart the bot.
+#   4. Use https://duck.example.com in DuckWatch Settings or your OpenAI client.

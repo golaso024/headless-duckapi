@@ -117,21 +117,17 @@ console.log('  ✓ /api/settings without auth -> {ok:false} envelope');
   console.log('  ✓ pollLoop: calls api.getUpdates without ReferenceError and advances offset');
 }
 
-// --- HELP HTML in bot & serverless handlers has no unescaped tags ----------
+// --- HELP HTML in bot handler has no unescaped tags ----------
 {
   const { readFileSync } = await import('node:fs');
   const allowed = new Set(['b', '/b', 'i', '/i', 'code', '/code', 'pre', '/pre', 'a', '/a', 's', '/s', 'u', '/u']);
-  for (const rel of ['../bot/handlers/message.js', '../serverless/tgcloud/handlers/message.js']) {
-    const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
-    const m = src.match(/const HELP = \[[\s\S]*?\]\.join\('\\n'\);/);
-    // Mandatory for the bot copy; the serverless copy may restructure the help
-    // screen (cloud-design branch) — only check it when the constant exists.
-    assert.ok(m || rel.includes('serverless/'), 'HELP constant found in ' + rel);
-    if (!m) continue;
-    const tags = [...m[0].matchAll(/<([^>]+)>/g)].map((x) => x[1].split(/\s+/)[0].toLowerCase());
-    for (const tag of tags) {
-      assert.ok(allowed.has(tag), 'unexpected unescaped HTML tag <' + tag + '> in ' + rel);
-    }
+  const rel = '../bot/handlers/message.js';
+  const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
+  const m = src.match(/const HELP = \[[\s\S]*?\]\.join\('\\n'\);/);
+  assert.ok(m, 'HELP constant found in ' + rel);
+  const tags = [...m[0].matchAll(/<([^>]+)>/g)].map((x) => x[1].split(/\s+/)[0].toLowerCase());
+  for (const tag of tags) {
+    assert.ok(allowed.has(tag), 'unexpected unescaped HTML tag <' + tag + '> in ' + rel);
   }
   console.log('  ✓ HELP HTML: all placeholder <...> tokens properly escaped');
 }

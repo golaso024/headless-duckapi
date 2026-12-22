@@ -4,7 +4,8 @@
 #   android-34-ext11/    — платформа android.jar (API 34)
 #   ndk/android-ndk-r27c — NDK r27c (clang для libduckjs.so)
 #   quickjs-2026-06-04/  — минимальный набор исходников QuickJS (SHA-256 verified)
-# Если локальных архивов нет, всё скачивается напрямую (dl.google.com / bellard.org).
+#   jars/                — okhttp-3.14.9, okio-1.17.6, jsr305-3.0.2 (SHA-256 verified)
+# Если локальных архивов нет, всё скачивается напрямую (dl.google.com / bellard.org / repo1.maven.org).
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -99,9 +100,31 @@ if [ ! -f "$QJ_DIR/quickjs.c" ] || [ ! -f "$QJ_DIR/dtoa.c" ]; then
   [ -n "$TMP_TAR" ] && rm -f "$TMP_TAR"
 fi
 
+mkdir -p jars
+fetch_jar() {
+  local name="$1" url="$2" sha="$3"
+  if [ ! -f "jars/${name}" ]; then
+    echo "== скачивание jars/${name} с repo1.maven.org"
+    curl -L --fail -o "jars/${name}.tmp" "$url"
+    echo "${sha}  jars/${name}.tmp" | sha256sum -c -
+    mv "jars/${name}.tmp" "jars/${name}"
+  fi
+}
+
+fetch_jar "okhttp-3.14.9.jar" \
+  "https://repo1.maven.org/maven2/com/squareup/okhttp3/okhttp/3.14.9/okhttp-3.14.9.jar" \
+  "2570fab55515cbf881d7a4ceef49fc515490bc027057e666776a2832465aeca0"
+fetch_jar "okio-1.17.6.jar" \
+  "https://repo1.maven.org/maven2/com/squareup/okio/okio/1.17.6/okio-1.17.6.jar" \
+  "8e88b055523cc80613dfb844d598740e10ada62f4bd98304cdd140c5854cc3b6"
+fetch_jar "jsr305-3.0.2.jar" \
+  "https://repo1.maven.org/maven2/com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar" \
+  "766ad2a0783f2687962c8ad74ceecc38a28b9f72a2d085ee438b7813e928d0c7"
+
 echo "== проверка"
 ls android-14/aapt2
 ls android-34-ext11/android.jar
 ls "$NDK_BIN"
 ls "$QJ_DIR/quickjs.c" "$QJ_DIR/dtoa.c"
+ls jars/okhttp-3.14.9.jar jars/okio-1.17.6.jar jars/jsr305-3.0.2.jar
 echo "Тулчейн готов. Дальше: bash scripts/build_duckjs.sh && bash scripts/build_duckwatch.sh"

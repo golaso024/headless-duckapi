@@ -46,18 +46,17 @@ src/com/golaso/duckwatch/
   Prefs.java                     SharedPreferences (server, TTS, HTTP confirmation)
   TtsClient.java                 external TTS client + ElevenLabs 24h catalog cache
   L.java                         EN / RU auto-localization (Locale.getDefault())
-jars/                            okhttp 3.14.9, okio 1.17.6, jsr305 3.0.2
 scripts/                         build_duckjs.sh, build_duckwatch.sh, setup-toolchain.sh
 ```
 
-> `quickjs-2026-06-04/` is downloaded (with pinned SHA-256) by `scripts/setup-toolchain.sh` with only the required C/header files extracted; `duckai.js` is staged from `../bot/lib/duckai.js` into `build/assets/duckai.js` at build time.
+> Both `quickjs-2026-06-04/` (minimal C/header extract) and `jars/` (`okhttp-3.14.9.jar`, `okio-1.17.6.jar`, `jsr305-3.0.2.jar`) are downloaded and SHA-256 verified by `scripts/setup-toolchain.sh`; `duckai.js` is staged from `../bot/lib/duckai.js` into `build/assets/duckai.js` at build time.
 
 ## Build (Linux x86_64)
 
 Requirements: JDK 17+ (`javac`), `gcc`, `libcurl-dev`, `xz-utils`, `unzip`, `curl`, `zip`.
 
 ```bash
-bash scripts/setup-toolchain.sh      # downloads build-tools r34, android-34, NDK r27c & QuickJS 2026-06-04 (SHA-256 verified)
+bash scripts/setup-toolchain.sh      # downloads build-tools r34, android-34, NDK r27c, QuickJS 2026-06-04 & Maven jars (SHA-256 verified)
 bash scripts/build_duckjs.sh         # builds libduckjs.so (arm64-v8a + armeabi-v7a, -lm, 16KB align)
 bash scripts/build_duckwatch.sh      # stages ../bot/lib/duckai.js, builds & signs out/DuckWatch.apk
 ```

@@ -1,9 +1,7 @@
-// test/duckai.test.mjs — unit tests for bot/lib/duckai.js and serverless/tgcloud/lib/duckai.js
+// test/duckai.test.mjs — unit tests for bot/lib/duckai.js
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import * as duckai from '../bot/lib/duckai.js';
-import * as serverlessDuckai from '../serverless/tgcloud/lib/duckai.js';
 
 let passed = 0;
 function ok(name) {
@@ -12,14 +10,6 @@ function ok(name) {
 }
 
 const silentLogger = { log() {}, warn() {}, error() {} };
-
-// --- bot & serverless copies must remain byte-identical -------------------
-{
-  const a = readFileSync(new URL('../bot/lib/duckai.js', import.meta.url));
-  const b = readFileSync(new URL('../serverless/tgcloud/lib/duckai.js', import.meta.url));
-  assert.ok(a.equals(b), 'bot/lib/duckai.js and serverless/tgcloud/lib/duckai.js must be identical');
-  ok('sync: bot/lib/duckai.js === serverless/tgcloud/lib/duckai.js');
-}
 
 // --- buildBrowserMock: DOM, attributes, TextEncoder, subtle.digest --------
 {
@@ -68,15 +58,13 @@ const silentLogger = { log() {}, warn() {}, error() {} };
     };
   })()`;
   const b64 = Buffer.from(challengeJs, 'utf8').toString('base64');
-  for (const [label, mod] of [['bot', duckai], ['serverless', serverlessDuckai]]) {
-    const res = await mod.solveChallenge(b64, { ua: 'UA', origin: 'https://duck.ai', stack: 'Error\nat x' });
-    assert.equal(res.fallback, false, label + ' challenge must not fall back');
-    const decoded = JSON.parse(Buffer.from(res.token, 'base64').toString('utf8'));
-    assert.equal(decoded.client_hashes.length, 4);
-    assert.equal(decoded.client_hashes[1], createHash('sha256').update('true').digest('base64'));
-    assert.equal(decoded.client_hashes[2], createHash('sha256').update('ok').digest('base64'));
-    assert.equal(decoded.client_hashes[3], createHash('sha256').update('2').digest('base64'));
-  }
+  const res = await duckai.solveChallenge(b64, { ua: 'UA', origin: 'https://duck.ai', stack: 'Error\nat x' });
+  assert.equal(res.fallback, false, 'challenge must not fall back');
+  const decoded = JSON.parse(Buffer.from(res.token, 'base64').toString('utf8'));
+  assert.equal(decoded.client_hashes.length, 4);
+  assert.equal(decoded.client_hashes[1], createHash('sha256').update('true').digest('base64'));
+  assert.equal(decoded.client_hashes[2], createHash('sha256').update('ok').digest('base64'));
+  assert.equal(decoded.client_hashes[3], createHash('sha256').update('2').digest('base64'));
   ok('solveChallenge: !function(){return this}(), innerHTML+#id, new TextEncoder()');
 }
 

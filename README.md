@@ -64,8 +64,7 @@ Streaming answers · GPT / Claude / Mistral / Gemma · image generation · photo
 - **`bot/lib/duckai.js`** — single source of truth for the protocol (~68 KB, zero dependencies). Shared by `app.js`, `api.js`, `cli.js`, and staged automatically into `duckwatch/` at APK build time.
 - **`platform/sdk/`** — thin adapter layer: `api` → Bot API over HTTPS (with multipart uploads), `db` → SQLite via built-in `node:sqlite`, `fetch` → global fetch (HTTP/2 via `bot/lib/duckai.js`).
 - **`api.js`** — Telegram-free OpenAI-compatible HTTP server (`/v1/chat/completions`, `/v1/models`, `/v1/audio/speech`, `/health`).
-- **`duckwatch/`** — standalone Wear OS & Android client (~704 KB in git; QuickJS `2026-06-04` fetched by pinned SHA-256 during build).
-- **`serverless/`** — legacy Telegram Serverless mirror kept in sync with `bot/lib/duckai.js` for tests (see [Why VPS / DuckWatch instead of Telegram Serverless](#why-http2--vps-no-telegram-serverless)).
+- **`duckwatch/`** — standalone Wear OS & Android client (~175 KB of pure text in git; QuickJS `2026-06-04` and Maven jars are fetched with pinned SHA-256 during build).
 
 ## Quick start (Docker)
 
@@ -176,7 +175,7 @@ A lightweight (~1.15 MiB signed APK, **no Gradle / no browser**) voice AI client
 - **`MIC: LOCAL`** — runs the shared `bot/lib/duckai.js` core on-device inside embedded **QuickJS `2026-06-04`** (`libduckjs.so`, `arm64-v8a` + `armeabi-v7a`, `-lm`, 16 KB ELF page alignment, `llvm-strip`) over **OkHttp HTTP/2 (ALPN)**.
 - **`MIC: SERVER`** — connects to any OpenAI-compatible server (`headless-duckapi` `api.js`, Ollama, LM Studio, OpenRouter), with optional **Duo Piper TTS** (chat + WAV in 1 HTTP round-trip).
 - **RU / EN UI**, model switcher + `FAST`/`THINK`, persistent cache, 429 guard, system TTS + ElevenLabs (24h catalog cache) + Fish Audio + custom Piper URL.
-- **Slim repo footprint:** `duckwatch/` in git is **~704 KB** — QuickJS `2026-06-04` is fetched with pinned SHA-256 by `setup-toolchain.sh`, and Java compiles with standard JDK `javac`.
+- **Slim repo footprint:** `duckwatch/` in git is **~175 KB of pure text** (zero binaries) — QuickJS `2026-06-04` and Maven jars (`okhttp`, `okio`, `jsr305`) are fetched with pinned SHA-256 by `setup-toolchain.sh`, and Java compiles with standard JDK `javac`.
 
 Download the latest build from **[Releases (`duckwatch-v0.14`)](https://github.com/golaso024/headless-duckapi/releases/tag/duckwatch-v0.14)** or see [`duckwatch/README.md`](duckwatch/README.md).
 

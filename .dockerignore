@@ -5,3 +5,11 @@ data
 *.log
 .DS_Store
 duckwatch
+serverless
+test
+examples
+systemd
+README*.md
+CHANGELOG.md
+LICENSE
+.github
