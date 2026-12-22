@@ -2,89 +2,94 @@
 
 <h1 align="center">headless-duckapi</h1>
 
-<p align="center"><b>Телеграм-бот и OpenAI-совместимый API на бесплатных моделях duck.ai.<br>
-Живой стриминг · GPT / Claude / Mistral · генерация картинок · понимание фото · без API-ключей</b></p>
+<p align="center"><b>OpenAI-совместимый API, Telegram-бот, CLI и Wear OS-приложение на бесплатных моделях duck.ai.<br>
+Живой стриминг · GPT / Claude / Mistral / Gemma · генерация картинок · понимание фото · без API-ключей</b></p>
 
 <p align="center">
   <a href="README.md">🇬🇧 English README</a>&nbsp;·&nbsp;
   <a href="#openai-совместимый-api-без-токен-бота">🔌 OpenAI-совместимый API</a>&nbsp;·&nbsp;
-  <a href="https://habr.com/ru/articles/1097568/">📖 Разбор протокола на Хабре</a>&nbsp;·&nbsp;
+  <a href="duckwatch/README.ru.md">⌚ DuckWatch (Wear OS)</a>&nbsp;·&nbsp;
+  <a href="https://habr.com/ru/articles/1097568/">📖 Разбор на Хабре</a>&nbsp;·&nbsp;
   <a href="LICENSE">MIT</a>
 </p>
 
-> **headless-duckapi** превращает чат [duck.ai](https://duck.ai) (тот самый бесплатный от DuckDuckGo — без API-ключей, без регистрации) в полноценного Telegram-бота. Внутри — **чисто JavaScript-реализация протокола duck.ai**, включая солвер антибот-челленджа, который исполняет обфусцированный JS в самодельном моке браузера. Никаких ключей OpenAI, никаких оплат.
+> **headless-duckapi** превращает [duck.ai](https://duck.ai) (бесплатные модели DuckDuckGo — без API-ключей и регистрации) в **OpenAI-совместимый API**, **Telegram-бота**, **терминальный CLI** и **APK на ~1.15 MiB для Wear OS / Android**. Внутри — **чисто JavaScript-реализация протокола duck.ai** ([`bot/lib/duckai.js`](bot/lib/duckai.js), ~68 КБ, ноль зависимостей), включая солвер антибот-челленджа в самодельном моке браузера. Никаких ключей OpenAI, никаких GPU и headless-браузеров.
 
-> 📖 **Хочешь знать, как это работает под капотом?** На Хабре вышел большой разбор: [**«Headless-браузер без браузера: 5 408 байт»**](https://habr.com/ru/articles/1097568/) — реверс-инжиниринг антибот-защиты duck.ai, солвер челленджа x-vqd-hash-1 и самописный DOM-эмулятор, на котором стоит весь этот проект.
+> 📖 **Как это устроено под капотом:** на Хабре вышел разбор [**«Headless-браузер без браузера: 5 408 байт»**](https://habr.com/ru/articles/1097568/) — реверс-инжиниринг антибот-защиты duck.ai, солвер `x-vqd-hash-1` и самописный DOM-эмулятор.
 
 ---
 
-## Что умеет
+## Четыре интерфейса поверх одного ядра (`bot/lib/duckai.js`)
+
+| Интерфейс | Точка входа | Нужен Telegram? | Особенности |
+|---|---|---|---|
+| **OpenAI-совместимый API** | `node api.js` | Нет | `/v1/chat/completions`, `/v1/models`, `/v1/audio/speech`, Duo Piper TTS, лимиты по ключам |
+| **Telegram-бот** | `node app.js` | Да (`BOT_TOKEN`) | Живой стриминг, `/img`, фото-vision, веб-поиск, reasoning effort, `/stats`, память в SQLite |
+| **CLI в терминале** | `node cli.js` | Нет | Стриминг, `/duo` (два семейства моделей разом), `/img`, прерывание по `Esc`, очередь, `--proxy` |
+| **Wear OS и Android** | [`duckwatch/`](duckwatch/README.ru.md) | Нет | Подписанный APK ~1.15 MiB, **QuickJS `2026-06-04`** + **OkHttp HTTP/2** на устройстве, RU/EN, TTS |
+
+## Что умеет бот
 
 | | |
 |---|---|
-| 💬 **Стриминг** | Ответ печатается в одно сообщение в живую, токен за токеном (аккуратный троттлинг правок, перенос длинных текстов) |
-| 🤖 **Модели** | GPT-5.4 mini, GPT-6 Luna, Claude Haiku 4.5, Mistral Small, GPT-OSS 120B, Gemma 4… — список тянется живьём с duck.ai со статическим фоллбеком |
-| 🎨 **`/img` — картинки** | Инструмент GenerateImage: сначала черновик-превью, потом финальная картинка как фото; дневная квота на пользователя |
-| 📸 **Фото-vision** | Кидай фото (JPEG сам перекодируется в PNG) и спрашивай |
+| 💬 **Стриминг** | Ответ печатается в одно сообщение вживую, токен за токеном (троттлинг правок, перенос длинных текстов) |
+| 🤖 **Модели** | GPT-5.4 mini, GPT-6 Luna, Claude Haiku 5.5, Mistral Small, GPT-OSS 120B, Gemma 4… — список тянется живьём с duck.ai со статическим фоллбеком |
+| 🎨 **`/img` — картинки** | Инструмент GenerateImage: сначала превью-черновик, потом финальная картинка как фото; дневная квота на пользователя |
+| 📸 **Фото-vision** | Кидай фото (JPEG сам перекодируется в PNG на чистом JS) и спрашивай |
 | 🌐 **Веб-поиск** | Инструмент WebSearch duck.ai, переключается на чат |
-| 🧠 **Размышления** | none / low / medium, настраивается на чат |
-| ⚙️ **Mini App** | Настройки в стиле Телеграма (модели, размышления, поиск, очистка истории) — бот раздаёт их сам |
-| 📊 **/stats** | Пользователи, источники (в т.ч. реферальные ссылки и группы), активность по дням, топ моделей, здоровье протокола duck.ai |
+| 🧠 **Размышления** | `none` / `low` / `medium`, настраивается на чат |
+| 📊 **`/stats`** | Пользователи, источники (в т.ч. реферальные ссылки и группы), активность по дням, топ моделей, здоровье протокола duck.ai |
 | 💾 **Память** | История диалога на чат в SQLite, автоочистка |
-| 🦆 **Антибот-стойкость** | Токены челленджа, версии фронтенда и решённые пруфы кэшируются в базе — бот как можно реже дёргает duck.ai и не ловит 418/429 |
+| 🦆 **Антибот-стойкость** | Токены челленджа, версии фронтенда и решённые пруфы кэшируются в базе / памяти — меньше лишних запросов и 418/429 |
 
-**Команды:** `/start` `/help` `/img` `/models` `/model` `/effort` `/web` `/reset` `/settings` `/stats` — плюс постоянное меню-клавиатура. При первом старте бот сам настраивает описание, список команд, кнопку меню и аватарку.
+**Команды:** `/start` `/help` `/img` `/models` `/model` `/effort` `/web` `/reset` `/settings` `/stats` — плюс постоянное меню-клавиатура. При первом старте бот сам задаёт описание, список команд и аватар.
 
 ## Архитектура
 
-```
+```text
                         Telegram                       duck.ai
-                 (Bot API, long polling)         (недокументированный API)
+                 (Bot API, long polling)     (недокументированный HTTP/2 API)
                           │                              │
                  ┌────────▼─────────┐          ┌─────────▼──────────┐
                  │      app.js      │          │ bot/lib/duckai.js  │
-                 │  цикл polling    │          │  клиент протокола  │
-                 │  HTTP (mini app) │          │  солвер челленджа  │
+                 │  цикл polling    │◄────────►│  клиент протокола  │
+                 │  + bot/handlers  │          │  солвер челленджа  │
                  ├──────────────────┤          │  (чистый JS, 0 dep)│
-                 │ bot/handlers/*   │◄────────►│  SSE-стриминг      │
-                 │ облачный код,    │  'sdk'   └────────────────────┘
-                 │ 2 помеченных     │  слой
-                 │     патча        │  совмес-
-                 ├──────────────────┤  тимости
-                 │ platform/sdk/    │
-                 │  api → Bot API   │
-                 │  db  → SQLite    │
-                 │  fetch → Node    │
-                 └──────────────────┘
+                 │ platform/sdk/    │          │  SSE-стриминг      │
+                 │  api → Bot API   │          └─────────▲──────────┘
+                 │  db  → SQLite    │                    │
+                 └──────────────────┘       ┌────────────┼────────────┐
+                                            │            │            │
+                                         api.js       cli.js     duckwatch/
+                                       (OpenAI API) (терминал) (QuickJS + OkHttp h2)
 ```
 
-- **`bot/`** — сама логика бота, работает на любом VPS с Node.js (≥ 22.5).
+- **`bot/lib/duckai.js`** — единый источник правды для протокола (~68 КБ, ноль зависимостей). Используется в `app.js`, `api.js`, `cli.js` и автоматически копируется в `duckwatch/` при сборке APK.
 - **`platform/sdk/`** — тонкий слой-адаптер: `api` → Bot API по HTTPS (с multipart-загрузкой файлов), `db` → SQLite через встроенный `node:sqlite`, `fetch` → глобальный fetch (HTTP/2 через `bot/lib/duckai.js`).
-- **`web/`** — фронтенд Mini App (`POST /api/settings` с подписанным `initData` при самостоятельном хостинге).
-- **`api.js`** — опциональный вход без Telegram: тот же клиент протокола `bot/lib/duckai.js` за OpenAI-совместимым HTTP-сервером (`/v1/chat/completions`, `/v1/models`, `/v1/audio/speech`, `/health`). Без `BOT_TOKEN` и БД — см. [OpenAI-совместимый API](#openai-совместимый-api-без-токен-бота).
+- **`api.js`** — вход без Telegram: OpenAI-совместимый HTTP-сервер (`/v1/chat/completions`, `/v1/models`, `/v1/audio/speech`, `/health`).
+- **`duckwatch/`** — лёгкий клиент под Wear OS и Android (~704 КБ в git; QuickJS `2026-06-04` подтягивается по SHA-256 на этапе сборки).
+- **`serverless/`** — архивная копия для Telegram Serverless (синхронизирована с `bot/lib/duckai.js` ради тестов; см. [Почему нужен VPS / DuckWatch](#почему-нужен-http2-и-vps-без-telegram-serverless)).
 
 ## Быстрый старт (Docker)
 
 ```bash
 git clone https://github.com/golaso024/headless-duckapi.git && cd headless-duckapi
-cp .env.example .env          # впиши токен бота в .env
+cp .env.example .env          # впиши BOT_TOKEN (и/или API_KEY) в .env
 docker compose up -d --build
 ```
 
-Готово — открой бота в Телеграме и напиши `/start`. Логи: `docker compose logs -f`.
-
-Не хочешь клонировать и собирать? Есть готовый образ (собирается GitHub Actions на каждый тег `v*`):
+Готовый образ в GHCR (собирается GitHub Actions на `main` и тегах `v*`; `duckwatch/` исключён через `.dockerignore`):
 
 ```bash
 # API-режим без токен-бота:
 docker run -d -p 8081:8080 -e API_KEY=secret ghcr.io/golaso024/headless-duckapi:latest node api.js
-# или бот:
+# или Telegram-бот:
 docker run -d -e BOT_TOKEN=123:ABC ghcr.io/golaso024/headless-duckapi:latest
 ```
 
 ## Быстрый старт (нативно)
 
-Node.js **≥ 22.5** (рекомендую 24 — SQLite встроена, поэтому `npm install` ставит ноль зависимостей):
+Node.js **≥ 22.5** (рекомендуется 24 — SQLite встроена, `npm install` ставит ноль runtime-зависимостей):
 
 ```bash
 git clone https://github.com/golaso024/headless-duckapi.git && cd headless-duckapi
@@ -93,7 +98,7 @@ cp .env.example .env          # впиши токен бота в .env
 node app.js
 ```
 
-Чтобы жил как сервис:
+Как systemd-сервис:
 
 ```bash
 sudo cp systemd/duckai.service /etc/systemd/system/
@@ -102,11 +107,11 @@ sudo systemctl daemon-reload && sudo systemctl enable --now duckai
 journalctl -u duckai -f
 ```
 
-> Токен — в **@BotFather → твой бот → API Token**. Не запускай две копии бота на одном токене одновременно.
+> Токен — в **@BotFather → твой бот → API Token**. Не запускай две копии polling на одном токене одновременно.
 
 ## OpenAI-совместимый API (без токен-бота)
 
-С версии v1.1.0 тот же pure-JS протокол duck.ai наружу отдаёт ещё и **OpenAI-совместимый HTTP API** — ноль зависимостей от Telegram: не нужен ни `BOT_TOKEN`, ни `.env`, ни SQLite (токены челленджа кэшируются в памяти процесса). Тот же солвер, тот же стриминг, те же модели — просто `POST /v1/chat/completions`:
+Не нужны ни `BOT_TOKEN`, ни `.env`, ни БД (токены челленджа кэшируются в памяти, либо сохраняются в `DATA_DIR/duck-api.db` при `PERSIST_TOKENS=1`):
 
 ```bash
 # Docker — только API:
@@ -128,111 +133,91 @@ curl http://localhost:8081/v1/chat/completions \
 
 | Эндпоинт | Что делает |
 |---|---|
-| `GET /v1/models` | Живой список моделей с duck.ai (статический фолбэк, если duck.ai недоступен) |
+| `GET /v1/models` | Живой список бесплатных моделей duck.ai (`free: false` отфильтрованы; статический фолбэк) |
+| `GET /v1/models/:id` | Метаданные конкретной модели (`404 model_not_found`, если нет) |
 | `POST /v1/chat/completions` | Chat completion, `stream: true/false` — SSE-чанки в формате OpenAI |
 | `POST /v1/audio/speech` | Опциональный прокси синтеза речи через локальный Piper (`PIPER_URL`, по умолч. `http://127.0.0.1:5000`); отдаёт `audio/wav` |
 | `GET /health` | Проба живости (её же использует Docker healthcheck) |
 
 Совместимость с OpenAI-клиентами (`baseURL = http://localhost:8081/v1`, `apiKey` — любой, если не задан `API_KEY`):
 
-- устаревшие id моделей (`gpt-4o-mini`, `claude-3-haiku`, …) под капотом маппятся на ближайшую актуальную модель duck.ai — истина в `GET /v1/models`;
-- `content` может быть массивом частей: `{type:"text"}` и `{type:"image_url"}` (data: или http(s)-URL; JPEG перекодируется в PNG на чистом JS — duck.ai JPEG-части не принимает);
-- `system` и `role: "developer"` склеиваются с первым user-сообщением — duck.ai `system` не принимает вообще (HTTP 400), поэтому промпт сохраняется, но уходит как user-turn;
-- `temperature`, `max_tokens` и прочее принимается и игнорируется — у duck.ai таких ручек нет.
+- устаревшие id моделей (`gpt-4o-mini`, `claude-3-haiku`, …) маппятся на ближайшую актуальную модель duck.ai — истина в `GET /v1/models`;
+- `content` может быть массивом частей `{type:"text"}` и `{type:"image_url"}` (`data:` или `http(s)`; JPEG перекодируется в PNG на чистом JS);
+- `system` и `role: "developer"` склеиваются с первым user-сообщением (иначе duck.ai возвращает HTTP 400);
+- `temperature`, `max_tokens` и т.п. принимаются и игнорируются.
 
-Расширения поверх схемы OpenAI, все опциональные:
+Опциональные расширения:
 
 | Поле | Что делает |
 |---|---|
-| `reasoning_effort: "none" / "low" / "medium"` | reasoning effort duck.ai (валидируется по модели — получишь внятный 400 вместо невнятного от duck.ai). Не указан → берётся дефолт модели (`none`, если модель его поддерживает, `low` для `tinfoil/gpt-oss-120b`) |
-| `web_search: true` | тул WebSearch duck.ai |
-| `image: true` | тул GenerateImage duck.ai — в ответе появится `message.images: ["data:image/…;base64,…"]` (работает на GPT-моделях; дефолт `/img` у бота — `gpt-6-luna`) |
-| `audio: true` | опциональный Duo-режим (non-stream): синтезирует ответ через локальный Piper (`PIPER_URL`) и возвращает `audio_b64` + `audio_format: "wav"` в том же JSON-ответе (1 HTTP-запрос — идеально для Wear OS и мобильных клиентов) |
+| `reasoning_effort` | Уровень размышлений duck.ai (`none`/`low`/`medium`). Неподдерживаемые значения зажимаются к `model.efforts` (`STRICT_MODELS=1` включает строгий `400`). Без поля — дефолт модели |
+| `web_search: true` | Тул WebSearch duck.ai |
+| `image: true` | Тул GenerateImage duck.ai — возвращает `message.images: ["data:image/…;base64,…"]` (дефолт `/img` у бота — `gpt-6-luna`) |
+| `audio: true` | Duo-режим (non-stream): озвучивает ответ через локальный Piper (`PIPER_URL`) и возвращает `audio_b64` + `audio_format: "wav"` в том же JSON-ответе (1 HTTP-запрос для Wear OS и мобильных клиентов) |
 
-Задай `API_KEY` (в `.env` — compose подхватит сам — или в переменных окружения), чтобы требовать `Authorization: Bearer <API_KEY>`; пустое значение оставляй только в доверенной сети.
-
-Несколько ключей сразу: `API_KEYS=k1,k2,k3` — у каждого свой бакет рейт-лимита (`RATE_LIMIT_RPM`, по умолчанию 30/мин; превышение вернёт HTTP 429 с `Retry-After`). Это способ делиться API, не давая одному клиенту сжечь общую квоту duck.ai.
+Авторизация и лимиты: задай `API_KEY` (или несколько через `API_KEYS=k1,k2,k3` — у каждого свой бакет `RATE_LIMIT_RPM`, по умолч. 30/мин → HTTP 429 + `Retry-After`). Поддерживаются заголовки `Authorization: Bearer <KEY>` и `x-api-key`. `PERSIST_TOKENS=1` (или `DATA_DIR`) включает кэш токенов в `DATA_DIR/duck-api.db`, а `STRICT_MODELS=1` отключает алиасы и автоподмену моделей.
 
 ## CLI в терминале (`cli.js`)
 
-Третье лицо того же движка: интерактивный чат прямо в терминале. Те же модели, тот же стриминг, тот же солвер антибота — без Telegram и без HTTP-сервера:
+Интерактивный чат прямо в терминале — те же модели, стриминг и солвер антибота без Telegram и HTTP-сервера:
 
 ```bash
 node cli.js                       # модель по умолчанию
 node cli.js --model haiku         # старт с другой моделью (алиас или id)
-node cli.js --web                 # старт с включённым веб-поиском
-node cli.js --proxy socks5://127.0.0.1:40000   # duck.ai через прокси
+node cli.js --web                 # включить веб-поиск duck.ai
+node cli.js --proxy socks5://127.0.0.1:40000
 ```
 
-Команды: `/model` (живой список; в терминале ↑/↓ + Enter, или `/model 2` по номеру), `/web [on|off]`, `/effort`, `/img <prompt>` (картинка сохраняется в `./out`), `/duo <вопрос>`, `/reset`, `/help`, `/exit`.
+Команды: `/model` (↑/↓ + Enter или `/model 2`), `/web [on|off]`, `/effort`, `/img <prompt>` (сохраняет в `./out`), `/duo <вопрос>`, `/duomodel [id|auto]`, `/reset`, `/help`, `/exit`.
 
-`/duo` задаёт вопрос **двум семействам моделей сразу** (твоя текущая плюс противоположный лагерь: GPT ↔ Claude) и печатает оба ответа — та же идея, что и кнопка «2nd Opinion» в самом duck.ai, и оба вызова делят одно решение челленджа.
+Фишки: `Esc` прерывает текущий ответ (частичный текст остаётся), введённые во время стрима строки встают в очередь, а `/duo` опрашивает два семейства моделей сразу (GPT ↔ Claude) на одном решении челленджа.
+
+## Wear OS и Android (`duckwatch/`)
+
+Лёгкий (~1.15 MiB подписанный APK, **без Gradle и без браузера**) голосовой AI-клиент для Wear OS и Android:
+
+- **`МИК: ЧАСЫ`** — выполняет общее ядро `bot/lib/duckai.js` прямо на устройстве внутри встроенного **QuickJS `2026-06-04`** (`libduckjs.so`, `arm64-v8a` + `armeabi-v7a`, `-lm`, 16-КБ выравнивание ELF, `llvm-strip`) поверх **OkHttp HTTP/2 (ALPN)**.
+- **`МИК: СЕРВЕР`** — подключается к любому OpenAI-совместимому серверу (`headless-duckapi` `api.js`, Ollama, LM Studio, OpenRouter), включая **Duo Piper TTS** (текст + WAV за 1 HTTP-запрос).
+- **RU / EN интерфейс**, выбор моделей + `FAST`/`THINK`, персистентный кэш, защита от 429, системный TTS + ElevenLabs (24-ч кэш каталога) + Fish Audio + свой Piper URL.
+- **Минимальный вес:** папка `duckwatch/` в git весит **~704 КБ** — QuickJS `2026-06-04` скачивается по SHA-256 через `setup-toolchain.sh`, а Java компилируется стандартным JDK `javac`.
+
+Готовый APK — в **[Releases (`duckwatch-v0.14`)](https://github.com/golaso024/headless-duckapi/releases/tag/duckwatch-v0.14)**; подробности в [`duckwatch/README.ru.md`](duckwatch/README.ru.md).
 
 ## Прокси (`PROXY_URL`)
 
-duck.ai судит по IP, и датацентровые диапазоны подозревают первыми. `PROXY_URL` заворачивает **весь** трафик к duck.ai через форвард-прокси (работает в `cli.js` через `--proxy`/env и в `api.js` через env; трафик Telegram-бота не трогается):
+duck.ai оценивает запросы по IP, и датацентровые диапазоны быстрее ловят лимиты. `PROXY_URL` заворачивает **весь** трафик к duck.ai через форвард-прокси (`cli.js` через `--proxy`/env, `api.js` через env; трафик Telegram-бота не трогается):
 
 ```bash
-# любой HTTP(S) форвард-прокси (CONNECT-туннель):
-PROXY_URL=http://proxy.example.com:8080 node cli.js
-
-# Cloudflare WARP в режиме прокси:
-warp-cli proxy start             # поднимает SOCKS5 на 127.0.0.1:40000
-PROXY_URL=socks5://127.0.0.1:40000 node cli.js
+PROXY_URL=http://proxy.example.com:8080 node cli.js   # HTTP(S) CONNECT
+PROXY_URL=socks5://127.0.0.1:40000 node cli.js        # Cloudflare WARP в режиме прокси
 ```
 
-Fail-closed по дизайну: ошибка прокси роняет запрос — **молчаливого фолбэка на прямое соединение нет**, DNS для duck.ai резолвит прокси, креды прокси в логи не пишутся.
-
-## Discord (`discord.js`)
-
-Тот же движок за настоящим Discord-бот-аккаунтом — ноль зависимостей помимо движка (gateway WebSocket + REST; нужен Node ≥ 22 ради встроенного WebSocket):
-
-```bash
-DISCORD_BOT_TOKEN=… DISCORD_CLIENT_ID=… node discord.js
-```
-
-- ЛС и @упоминания отвечают с per-channel историей; слэш-команды `/ask`, `/duo`, `/models` регистрируются автоматически
-- настройка: создай приложение + бота в Discord developer portal, включи интент **MESSAGE CONTENT** (привилегированный), пригласи бота со scope `bot`, токен и application id — в переменные выше
-- Discord ToS: только бот-аккаунты, автоматизация юзер-аккаунтов запрещена
+Fail-closed по дизайну: сбой прокси валит запрос (молчаливого фолбэка на прямое соединение нет), DNS резолвит прокси, креды в логи не пишутся.
 
 ## Конфигурация (`.env`)
 
 | Переменная | Нужна | Что делает |
 |---|---|---|
-| `BOT_TOKEN` | ✅ | Токен бота из @BotFather |
-| `ADMIN_IDS` | — | Telegram id через запятую, кому доступен `/stats`. Автор проекта зашит как админ по умолчанию — добавь свой id |
-| `WEBAPP_URL` | — | Публичный `https://`-адрес этого хоста для кнопки 🎛 Настройки (Mini App). Телеграм принимает только `https`; если пусто — кнопка скрывается, всё то же самое доступно через `/settings` |
-| `PORT` | — | HTTP-порт Mini App/API (по умолчанию `8080`) |
-| `DATA_DIR` | — | Папка SQLite-хранилища (по умолчанию `./data`) |
-| `API_PORT` | — | Хост-порт контейнера API (docker compose, сервис `headless-duckapi-api`; по умолчанию `8081`) |
-| `API_KEY` | — | Bearer-токен для API-режима (`api.js`): клиенты шлют `Authorization: Bearer <API_KEY>`. Пусто = открытый сервер |
-| `API_KEYS` | — | Несколько Bearer-ключей через запятую (`API_KEYS=k1,k2`); у каждого свой бакет лимита |
-| `RATE_LIMIT_RPM` | — | Запросов в минуту на ключ для API (по умолчанию `30`, `0` выключает). Превышение → HTTP 429 + `Retry-After` |
-| `PROXY_URL` | — | Форвард-прокси для ВСЕГО трафика к duck.ai: `http(s)://` (CONNECT) или `socks5://` (WARP: `socks5://127.0.0.1:40000`). Fail-closed, без прямого фолбэка |
-| `PIPER_URL` | — | Адрес локального Piper TTS для `/v1/audio/speech` и Duo `audio: true` (по умолчанию `http://127.0.0.1:5000`) |
-| `DISCORD_BOT_TOKEN` | — | Токен бота Discord (discord.com/developers → Bot). Задан → `node discord.js` поднимает Discord-бота |
-| `DISCORD_CLIENT_ID` | — | Application id из developer portal (для регистрации slash-команд `/ask` `/duo` `/models`) |
-
-### Mini App по HTTPS (опционально)
-
-Mini App бот раздаёт сам на `PORT`. Но для кнопок `web_app` Телеграм требует `https://`, так что поставь TLS-прокси и пропиши `WEBAPP_URL`:
-
-```bash
-# /etc/caddy/Caddyfile — Caddy сам получает сертификаты
-duck.example.com {
-    reverse_proxy 127.0.0.1:8080
-}
-```
-
-Потом `WEBAPP_URL=https://duck.example.com` в `.env` и рестарт. См. [`examples/Caddyfile`](examples/Caddyfile).
+| `BOT_TOKEN` | ✅ (бот) | Токен бота из @BotFather |
+| `ADMIN_IDS` | — | Telegram id через запятую, кому доступен `/stats` (добавь свой id) |
+| `PORT` | — | HTTP-порт `api.js` / `app.js` (по умолч. `8080`) |
+| `DATA_DIR` | — | Папка SQLite-хранилища (по умолч. `./data`) |
+| `PERSIST_TOKENS` | — | `1` в `api.js` — кэшировать токены челленджа в `DATA_DIR/duck-api.db` |
+| `STRICT_MODELS` | — | `1` в `api.js` — отключить алиасы, автоподмену моделей и зажим `reasoning_effort` |
+| `API_PORT` | — | Хост-порт контейнера API в `docker-compose.yml` (по умолч. `8081`) |
+| `API_KEY` | — | Bearer-токен для `api.js` (`Authorization: Bearer <API_KEY>` или `x-api-key`). Пусто = открытый сервер |
+| `API_KEYS` | — | Несколько ключей через запятую (`k1,k2`); у каждого свой бакет лимита |
+| `RATE_LIMIT_RPM` | — | Запросов/мин на ключ в `api.js` (по умолч. `30`, `0` выключает; превышение → 429 + `Retry-After`) |
+| `PROXY_URL` | — | Форвард-прокси для всего трафика к duck.ai (`http(s)://` или `socks5://`). Fail-closed |
+| `PIPER_URL` | — | Локальный сервер Piper TTS для `/v1/audio/speech` и Duo `audio: true` (по умолч. `http://127.0.0.1:5000`) |
 
 ### Оверрайды на живую (таблица config)
 
-Без правки кода, через CLI (или любой SQLite-клиент на `data/duck.db`):
+Настройка бота без правки кода через CLI (или любой SQLite-клиент на `data/duck.db`):
 
 ```bash
 node app.js config set img_enabled true      # вкл/выкл /img ('false' выключает)
-node app.js config set img_model gpt-6-luna  # модель картинок (по умолчанию gpt-6-luna)
+node app.js config set img_model gpt-6-luna  # модель картинок (по умолч. gpt-6-luna)
 node app.js config set img_daily_limit 3     # дневная квота /img на пользователя
 node app.js config list                      # что задано
 node app.js setup                            # переприменить описание/команды/аватар
@@ -240,39 +225,41 @@ node app.js setup                            # переприменить опи
 
 ## Как устроен протокол duck.ai
 
-Самое интересное в проекте — [`bot/lib/duckai.js`](bot/lib/duckai.js), ~42 КБ чистого JavaScript без единой зависимости:
+[`bot/lib/duckai.js`](bot/lib/duckai.js) (~68 КБ, ноль зависимостей) полностью реализует клиентский протокол:
 
-1. `GET /duckchat/v1/status` отдаёт `x-vqd-hash-1` — **JS-челлендж** в base64.
-2. Челлендж — обфусцированный JS, фингерпринтящий браузер (парсинг DOM, `NodeList`, семантика `window`, тайминги). headless-duckapi решает его в **самодельном моке браузера** (`buildBrowserMock`): HTML5-фрагментпарсер, честный обход дерева в `querySelector`, класс `NodeList`, `[object Window]` через `Symbol.toStringTag` — сверено на четырёх пойманных вариантах челленджа. Решение хешируется SHA-256 и упаковывается в ожидаемый формат метаданных.
-3. `GET https://duck.ai/` отдаёт версию фронтенда (`x-fe-version`), тоже кэшируется.
-4. `POST /duckchat/v1/chat` с решённым токеном стримит ответ SSE-потоком. Инструменты (веб-поиск, генерация картинок) едут в том же стриме.
+1. `GET /duckchat/v1/status` отдаёт `x-vqd-hash-1` — **JS-челлендж (`obfuscator.io`)** в base64.
+2. Челлендж проверяет окружение (парсинг DOM, `NodeList`, `window`, HMAC-пробы). `headless-duckapi` выполняет его в `buildBrowserMock()` — самодельном HTML5-фрагментпарсере с обходом дерева в `querySelector`, классом `NodeList`, `[object Window]` через `Symbol.toStringTag` и SHA-256.
+3. `GET https://duck.ai/` забирает живую версию фронтенда (`x-fe-version`) и актуальные офсеты бандла для `meta.stack` (кэшируется).
+4. `POST /duckchat/v1/chat` **по HTTP/2 (ALPN)** с заголовками consent-эры стримит ответ SSE-потоком (веб-поиск и генерация картинок едут там же).
 
-Решённые токены, версии фронтенда и счётчики протокола хранятся в SQLite (`config` / `duck_daily`), поэтому рестарты не тревожат эндпоинт челленджа — так бот и не ловит 418/429. Протокол изначально портирован из [aurora-develop/Duck2api](https://github.com/aurora-develop/Duck2api) (Go), потом захарденен и расширен.
+Кэш токенов и метаданных плюс аккуратная обработка ошибок (`Retry-After`, fail-fast на `401/403/404/429/451`, авто-сброс истории на `HTTP 400`) не дают рестартам жечь лимиты. Изначально портировано из [aurora-develop/Duck2api](https://github.com/aurora-develop/Duck2api) (Go), затем усилено и расширено.
 
-## Демо
+## Почему нужен HTTP/2 и VPS (без Telegram Serverless)
 
-> *плейсхолдер — тут будут скриншоты/GIF*
+- **Требование протокола:** `duck.ai` принимает `/duckchat/v1/chat` только по **HTTP/2 (ALPN)** — HTTP/1.1-клиенты получают `HTTP 418 ERR_BN_LIMIT`.
+- **Telegram Serverless (`@tgcloud/cli v0.3.0`, живой тест декабрь 2026):** хотя исходящий **`http/2` + TLS 1.3** там *уже появился* (вопреки старым заметкам), ограничения V8-песочницы делают нативный запуск `duckai.js` невозможным:
+  - `eval()` и `new Function()` отключены (`eval is disabled on this platform`) — динамический челлендж `x-vqd-hash-1` не выполняется;
+  - `WebAssembly.compile()` отключён (`Wasm code generation disallowed by embedder`) — даже `quickjs.wasm` не запустится;
+  - жёсткие таймеры **`1000 мс` CPU** и **`3000 мс` wall** на `handlers/`, `endpoints/` и `tasks/` (без `setTimeout`/`setInterval`, с замороженным `Date.now()`);
+  - исходящие запросы идут с датацентрового IP Telegram (`91.108.58.81`, NL/AMS).
+
+Запускай `headless-duckapi` на обычном VPS / в Docker (Node.js ≥ 22.5) либо напрямую на Android / Wear OS через **[`duckwatch/`](duckwatch/README.ru.md)**.
 
 ## Если что-то не так
 
 | Симптом | Что это / что делать |
 |---|---|
-| `getUpdates conflict: another getUpdates/webhook instance is running` | Другая копия бота всё ещё опрашивает тот же токен. Останови одну из копий. |
+| `getUpdates conflict: another getUpdates/webhook instance is running` | Другая копия бота опрашивает тот же токен. Останови одну из них. |
 | `Telegram auth failed: Unauthorized` | Неверный `BOT_TOKEN` — сверься с @BotFather. |
-| 418/429 в чате | duck.ai режет частоту; бот сам ретраит со свежими токенами. Если повторяется — подожди пару минут. |
-| `502` от `/v1/chat/completions` на сборках до v1.3.0 | Любая HTTP-ошибка duck.ai отдавалась как 502, включая 400 на `role: "system"`. Починено в v1.3.0: system/developer склеиваются с первым user-сообщением. |
-| `400 invalid_request_error` от API | duck.ai отверг сам запрос — неизвестный id модели или `reasoning_effort`, который модель не поддерживает. Сверься с `GET /v1/models`. |
-| Нет кнопки 🎛 Настройки в меню | `WEBAPP_URL` не задан или не `https://` — см. раздел про Mini App. |
-| `headless-duckapi needs SQLite…` на старте | В твоём Node нет `node:sqlite` (нужен ≥ 22.5; на 22.x запускай `node --experimental-sqlite app.js`), а `better-sqlite3` не собрался. Обнови Node или `npm install better-sqlite3`. |
+| Ошибки `418` / `429` | Отклонён челлендж или рейт-лимит по IP. Подожди `Retry-After` или пусти трафик через `PROXY_URL`. |
+| `451 no x-vqd-hash-1 header` | Гео-ограничение на исходящем IP (`duck.ai` режет часть регионов). |
+| `400 invalid_request_error` от API | Неизвестный id модели или неподдерживаемый `reasoning_effort`. Сверься с `GET /v1/models`. |
+| `headless-duckapi needs SQLite…` на старте | В Node нет `node:sqlite` (нужен ≥ 22.5; на 22.x добавь `--experimental-sqlite`). Обнови Node или поставь `better-sqlite3`. |
 | Бот молчит в группах | Так задумано: privacy mode + в группах отвечают только команды. |
-
-## Почему нужен HTTP/2 (без Telegram Serverless)
-
-`duck.ai` требует **HTTP/2 (ALPN)** для запросов к чату — обычные HTTP/1.1-клиенты получают `HTTP 418 ERR_BN_LIMIT`. Из-за отсутствия поддержки исходящего HTTP/2 **платформа Telegram Serverless больше не поддерживается**. Запускай `headless-duckapi` на обычном VPS / в Docker (Node.js ≥ 22.5) либо напрямую на Android / Wear OS через лёгкий клиент **[`duckwatch/`](duckwatch/README.ru.md)** (~1.1 МБ APK со встроенным QuickJS, OkHttp HTTP/2, RU/EN интерфейсом, Duo Piper TTS, ElevenLabs и Fish Audio).
 
 ## Кредиты и лицензия
 
 - Основа протокола: [aurora-develop/Duck2api](https://github.com/aurora-develop/Duck2api)
-- VPS-порт, HTTP/2-транспорт, хардненинг челленджа, генерация картинок и метрики
+- VPS-порт, HTTP/2-транспорт, хардненинг челленджа, генерация картинок, OpenAI API, CLI и DuckWatch
 - Вклад и идеи из форков в v1.4.0: [@BenjiThatFoxGuy](https://github.com/BenjiThatFoxGuy), [@if1y](https://github.com/if1y), [@francyfox](https://github.com/francyfox)
 - MIT — см. [LICENSE](LICENSE)
