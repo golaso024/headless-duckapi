@@ -2,7 +2,7 @@
 
 <h1 align="center">headless-duckapi</h1>
 
-<p align="center"><b>A Telegram bot and an OpenAI-compatible API on DuckDuckGo's free duck.ai models.<br>
+<p align="center"><b>An OpenAI-compatible API on DuckDuckGo's free duck.ai models.<br>
 Streaming answers · GPT / Claude / Mistral · image generation · photo vision · no API keys</b></p>
 
 <p align="center">
