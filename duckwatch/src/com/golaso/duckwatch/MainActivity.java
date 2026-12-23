@@ -147,8 +147,8 @@ public class MainActivity extends Activity {
             @Override public void onError(String message) { /* тихо остаёмся на кэше */ }
         });
 
-        boolean round = getResources().getConfiguration().isScreenRound();
-        append(round
+        boolean compact = isCompactScreen();
+        append(compact
             ? "DuckWatch v15.\n\n"
             : L.t(
                 "DuckWatch v15.\nЛокально = ядро на устройстве (QuickJS 2026-06-04).\nСервер = любой OpenAI-совместимый API (кнопка ⚙).\n\n",
@@ -183,39 +183,45 @@ public class MainActivity extends Activity {
 
     // ===== UI (Material 3 Expressive: пилюли + мягкие 6-гранные кнопки) =====
 
+    boolean isCompactScreen() {
+        android.content.res.Configuration cfg = getResources().getConfiguration();
+        return cfg.isScreenRound() || cfg.screenWidthDp < 320;
+    }
+
     void buildUi() {
         boolean round = getResources().getConfiguration().isScreenRound();
+        boolean compact = isCompactScreen();
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(COL_BG);
-        root.setPadding(dp(round ? 12 : 12), dp(round ? 10 : 8), dp(round ? 12 : 12), dp(round ? 16 : 10));
+        root.setPadding(dp(compact ? 10 : 12), dp(round ? 10 : 8), dp(compact ? 10 : 12), dp(round ? 16 : 10));
 
         // 1. Статус
         status = new TextView(this);
         status.setTextColor(COL_TEXT_SEC);
-        status.setTextSize(round ? 10.5f : 11);
+        status.setTextSize(compact ? 10.5f : 11);
         status.setGravity(Gravity.CENTER);
         status.setSingleLine(true);
         status.setEllipsize(TextUtils.TruncateAt.END);
-        status.setPadding(dp(round ? 24 : 6), dp(2), dp(round ? 24 : 6), dp(round ? 4 : 6));
+        status.setPadding(dp(round ? 24 : 6), dp(2), dp(round ? 24 : 6), dp(compact ? 4 : 6));
         root.addView(status, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 2. Компактная строка выбора модели + FAST/THINK
         LinearLayout topRow = new LinearLayout(this);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
-        topRow.setPadding(dp(round ? 18 : 0), 0, dp(round ? 18 : 0), dp(round ? 6 : 8));
+        topRow.setPadding(dp(round ? 18 : 0), 0, dp(round ? 18 : 0), dp(compact ? 6 : 8));
 
-        modelBtn = pillButton("", COL_SURFACE, COL_TEXT_PRI, round ? 11 : 12, false);
+        modelBtn = pillButton("", COL_SURFACE, COL_TEXT_PRI, compact ? 11 : 12, false);
         modelBtn.setSingleLine(true);
         modelBtn.setEllipsize(TextUtils.TruncateAt.END);
         modelBtn.setOnClickListener(v -> showModelDialog());
-        int topH = dp(round ? 28 : 36);
+        int topH = dp(compact ? 28 : 36);
         LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(0, topH, 1.6f);
         mLp.rightMargin = dp(6);
         topRow.addView(modelBtn, mLp);
 
-        effortBtn = pillButton("FAST", COL_SURFACE, COL_TEXT_PRI, round ? 11 : 12, false);
+        effortBtn = pillButton("FAST", COL_SURFACE, COL_TEXT_PRI, compact ? 11 : 12, false);
         effortBtn.setSingleLine(true);
         effortBtn.setOnClickListener(v -> toggleEffort());
         topRow.addView(effortBtn, new LinearLayout.LayoutParams(0, topH, 1f));
@@ -226,36 +232,45 @@ public class MainActivity extends Activity {
         // 3. Карточка чата
         chat = new TextView(this);
         chat.setTextColor(COL_TEXT_PRI);
-        chat.setTextSize(round ? 12.5f : 14.5f);
-        chat.setLineSpacing(dp(round ? 2 : 3), 1.05f);
+        chat.setTextSize(compact ? 12.5f : 14.5f);
+        chat.setLineSpacing(dp(compact ? 2 : 3), 1.05f);
 
         scroller = new ScrollView(this);
-        scroller.setBackground(roundRect(COL_CARD, dp(round ? 18 : 24)));
-        scroller.setPadding(dp(round ? 10 : 12), dp(round ? 6 : 10), dp(round ? 10 : 12), dp(round ? 6 : 10));
+        scroller.setBackground(roundRect(COL_CARD, dp(compact ? 18 : 24)));
+        scroller.setPadding(dp(compact ? 10 : 12), dp(compact ? 6 : 10), dp(compact ? 10 : 12), dp(compact ? 6 : 10));
         scroller.setClipToPadding(false);
         scroller.setVerticalScrollBarEnabled(false);
         scroller.addView(chat);
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        cardLp.bottomMargin = dp(round ? 6 : 10);
+        cardLp.bottomMargin = dp(compact ? 6 : 10);
         root.addView(scroller, cardLp);
 
-        // 4. Главные кнопки (мягкие круглые пилюли)
+        // 4. Главные кнопки (мягкие круглые пилюли; долгий тап = ввод текстом)
         LinearLayout micRow = new LinearLayout(this);
         micRow.setGravity(Gravity.CENTER);
-        micRow.setPadding(dp(round ? 6 : 0), 0, dp(round ? 6 : 0), dp(round ? 6 : 8));
+        micRow.setPadding(dp(round ? 6 : 0), 0, dp(round ? 6 : 0), dp(compact ? 6 : 8));
 
-        int micH = dp(round ? 40 : 50);
-        micLocal = pillButton(L.t("МИК: ЧАСЫ", "MIC: LOCAL"), COL_LOCAL_BG, COL_LOCAL_FG, round ? 11 : 13, true);
+        int micH = dp(compact ? 40 : 50);
+        micLocal = pillButton(L.t("МИК: ЧАСЫ", "MIC: LOCAL"), COL_LOCAL_BG, COL_LOCAL_FG, compact ? 11 : 13, true);
         micLocal.setOnClickListener(v -> startVoice(REQ_SPEECH_LOCAL));
+        micLocal.setOnLongClickListener(v -> { showTextPromptDialog(REQ_SPEECH_LOCAL); return true; });
         LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(0, micH, 1f);
-        lLp.rightMargin = dp(round ? 4 : 6);
+        lLp.rightMargin = dp(compact ? 4 : 6);
         micRow.addView(micLocal, lLp);
 
-        micServer = pillButton(L.t("МИК: СЕРВЕР", "MIC: SERVER"), COL_SERVER_BG, COL_SERVER_FG, round ? 11 : 13, true);
+        micServer = pillButton(L.t("МИК: СЕРВЕР", "MIC: SERVER"), COL_SERVER_BG, COL_SERVER_FG, compact ? 11 : 13, true);
         micServer.setOnClickListener(v -> onMicServerClick());
+        micServer.setOnLongClickListener(v -> {
+            if (!busy && !Prefs.getServerUrl().isEmpty()) {
+                showTextPromptDialog(REQ_SPEECH_SERVER);
+            } else {
+                onMicServerClick();
+            }
+            return true;
+        });
         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, micH, 1f);
-        sLp.leftMargin = dp(round ? 4 : 6);
+        sLp.leftMargin = dp(compact ? 4 : 6);
         micRow.addView(micServer, sLp);
 
         root.addView(micRow, new LinearLayout.LayoutParams(
@@ -266,8 +281,8 @@ public class MainActivity extends Activity {
         utilRow.setGravity(Gravity.CENTER);
         utilRow.setPadding(dp(round ? 18 : 0), 0, dp(round ? 18 : 0), 0);
 
-        int icoSz = dp(round ? 32 : 42);
-        int icoGap = dp(round ? 5 : 8);
+        int icoSz = dp(compact ? 32 : 42);
+        int icoGap = dp(compact ? 5 : 8);
 
         ttsBtn = new IconBtn(this, IconBtn.ICON_SPEAKER_OFF);
         ttsBtn.setOnClickListener(v -> toggleTts());
@@ -291,7 +306,7 @@ public class MainActivity extends Activity {
         gLp.rightMargin = icoGap;
         utilRow.addView(settingsBtn, gLp);
 
-        clearBtn = pillButton(L.t("СБРОС", "CLEAR"), COL_SURFACE, Color.parseColor("#CFC9DF"), round ? 11 : 12, false);
+        clearBtn = pillButton(L.t("СБРОС", "CLEAR"), COL_SURFACE, Color.parseColor("#CFC9DF"), compact ? 11 : 12, false);
         clearBtn.setOnClickListener(v -> {
             stopSpeaking();
             history.clear();
@@ -299,7 +314,7 @@ public class MainActivity extends Activity {
             chat.setText("");
             setStatus(L.t("Память очищена.", "Memory cleared."));
         });
-        utilRow.addView(clearBtn, new LinearLayout.LayoutParams(dp(round ? 60 : 78), dp(round ? 30 : 38)));
+        utilRow.addView(clearBtn, new LinearLayout.LayoutParams(dp(compact ? 60 : 78), dp(compact ? 30 : 38)));
 
         root.addView(utilRow, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -968,6 +983,7 @@ public class MainActivity extends Activity {
             setupServer.stop();
             setupServer = null;
         }
+        final boolean compact = isCompactScreen();
         final boolean round = getResources().getConfiguration().isScreenRound();
         final AlertDialog[] holder = new AlertDialog[1];
         final SetupServer srv = new SetupServer(new SetupServer.Listener() {
@@ -1017,7 +1033,7 @@ public class MainActivity extends Activity {
         box.setPadding(dp(round ? 14 : 18), dp(10), dp(round ? 14 : 18), dp(10));
         sv.addView(box);
 
-        int qrPx = dp(round ? 144 : 196);
+        int qrPx = dp(compact ? 144 : 196);
         try {
             ImageView iv = new ImageView(this);
             iv.setImageBitmap(QrLite.encodeBitmap(srv.getQrUrl(), qrPx));
@@ -1469,8 +1485,36 @@ public class MainActivity extends Activity {
         try {
             startActivityForResult(i, requestCode);
         } catch (Exception e) {
-            setStatus(L.t("Голос недоступен: ", "Voice unavailable: ") + e.getClass().getSimpleName());
+            setStatus(L.t("Голос недоступен — введи текстом.", "Voice unavailable — type instead."));
+            showTextPromptDialog(requestCode);
         }
+    }
+
+    /** Текстовый фоллбэк: открывается автоматически без Google Speech или по долгому тапу на МИК. */
+    void showTextPromptDialog(int requestCode) {
+        if (busy) return;
+        final EditText et = inputField(L.t("Введи вопрос…", "Type your question…"), "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        et.setSingleLine(false);
+        et.setMaxLines(3);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(dp(16), dp(8), dp(16), dp(4));
+        wrap.addView(et);
+        String title = requestCode == REQ_SPEECH_SERVER
+                ? L.t("Вопрос (Сервер)", "Ask (Server)")
+                : L.t("Вопрос (Локально)", "Ask (Local)");
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title)
+            .setView(wrap)
+            .setPositiveButton(L.t("Отправить", "Send"), (d, w) -> {
+                String q = et.getText().toString().trim();
+                if (q.isEmpty()) return;
+                if (requestCode == REQ_SPEECH_LOCAL) askLocal(q);
+                else if (requestCode == REQ_SPEECH_SERVER) askServer(q);
+            })
+            .setNegativeButton(L.t("Отмена", "Cancel"), null)
+            .show();
     }
 
     @Override

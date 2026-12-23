@@ -61,6 +61,8 @@ jobs:
 
       - name: Build & sign DuckWatch.apk
         working-directory: duckwatch
+        env:
+          DUCKWATCH_KEYSTORE_B64: ${{ secrets.DUCKWATCH_KEYSTORE_B64 }}
         run: |
           bash scripts/build_duckwatch.sh
           cmp -s build/assets/duckai.js ../bot/lib/duckai.js

@@ -42,13 +42,21 @@ zip -q -j build/out/base.apk build/dex/classes.dex
 zip -q build/out/base.apk lib/arm64-v8a/libduckjs.so lib/armeabi-v7a/libduckjs.so
 
 echo "== 5. align + sign"
-if [ ! -f duck.keystore ]; then
-  keytool -genkeypair -v -keystore duck.keystore -alias duck -storepass android \
-    -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+KS_FILE="${KEYSTORE_FILE:-duck.keystore}"
+KS_PASS="${KEYSTORE_PASS:-android}"
+KEY_ALIAS="${KEY_ALIAS:-duck}"
+KEY_PASS="${KEY_PASS:-$KS_PASS}"
+if [ -n "$DUCKWATCH_KEYSTORE_B64" ] && [ ! -f "$KS_FILE" ]; then
+  echo "$DUCKWATCH_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$KS_FILE"
+fi
+if [ ! -f "$KS_FILE" ]; then
+  echo "WARN: no persistent keystore ($KS_FILE / DUCKWATCH_KEYSTORE_B64) — generating ephemeral key!" >&2
+  keytool -genkeypair -v -keystore "$KS_FILE" -alias "$KEY_ALIAS" -storepass "$KS_PASS" \
+    -keypass "$KEY_PASS" -keyalg RSA -keysize 2048 -validity 10000 \
     -dname "CN=DuckWatch, O=golaso" >/dev/null 2>&1
 fi
 "$BTDIR/zipalign" -f 4 build/out/base.apk build/out/aligned.apk
-java -jar "$BTDIR/lib/apksigner.jar" sign --ks duck.keystore --ks-pass pass:android \
-  --ks-key-alias duck --out "$OUT_APK" build/out/aligned.apk
+java -jar "$BTDIR/lib/apksigner.jar" sign --ks "$KS_FILE" --ks-pass "pass:$KS_PASS" \
+  --key-pass "pass:$KEY_PASS" --ks-key-alias "$KEY_ALIAS" --out "$OUT_APK" build/out/aligned.apk
 java -jar "$BTDIR/lib/apksigner.jar" verify --print-certs "$OUT_APK" | head -4
 ls -la "$OUT_APK"
