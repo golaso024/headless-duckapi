@@ -28,10 +28,13 @@
 - **Выбор моделей и `FAST` / `THINK`** — актуальный список грузится с `/duckchat/v1/models` (кэш 24 ч); переключатель `THINK` включается автоматически только для моделей с поддержкой `reasoningEffort`.
 - **Гибкая озвучка (TTS):**
   - **Системный TTS** (оффлайн, настройка `Pitch`, `Rate` и выбор голоса).
-  - **Сервер / Piper (Duo)** — в режиме `МИК: СЕРВЕР` отправляет `"audio": true` в `/v1/chat/completions` и получает текст + WAV-аудио за **1 HTTP-запрос**; в режиме `МИК: ЧАСЫ` обращается к `/v1/audio/speech` того же сервера.
+  - **Сервер / Duo (Kokoro / Piper)** — в режиме `МИК: СЕРВЕР` отправляет `"audio": true` (и опциональный `"audio_voice"`) в `/v1/chat/completions` и получает текст + WAV-аудио за **1 HTTP-запрос**; в режиме `МИК: ЧАСЫ` обращается к `/v1/audio/speech`. Автоматически подтягивает список голосов с `/v1/audio/voices` (кэш 24 ч, переключение долгим тапом по `🔊`).
   - **ElevenLabs** — встроенная загрузка и 24-часовой кэш голосов (`/v1/voices`) и TTS-моделей (`/v1/models` с фильтром `can_do_text_to_speech`).
   - **Fish Audio** (`/v1/tts`, опциональный `reference_id`).
   - **Piper / Custom URL** (поддерживает и простой `{"text": ...}`, и OpenAI `/v1/audio/speech`).
+  - **Отдельные слоты ключей под каждый провайдер** — переключение ничего не затирает.
+- **Настройка с телефона / ПК по QR (без ввода на часах!):** кнопка **«Настроить с телефона (QR)»** в `⚙` поднимает временный локальный HTTP-сервер с одноразовым 4-значным PIN и рисует QR-код прямо на экране часов. Можно за раз заполнить сервер и **сразу несколько TTS-провайдеров**; авто-стоп после сохранения, закрытия окна или через 3 мин.
+- **Быстрое переключение TTS:** долгий тап по кнопке динамика **`🔊`** открывает выбор всех настроенных провайдеров и голосов VPS в 1 тап.
 - **Чистый вывод под маленький экран** — строгий системный промпт (1–3 предложения без таблиц/markdown/LaTeX) + очистка `<citation>` и LaTeX-разметки.
 
 ## Структура проекта
@@ -41,10 +44,12 @@ duckjs.c                         мост QuickJS <-> JNI (libduckjs.so) / CLI (
 res/                             адаптивная иконка-утка (XML-вектор)
 AndroidManifest.xml              манифест (minSdk 26, targetSdk 28)
 src/com/golaso/duckwatch/
-  MainActivity.java              M3 Expressive UI, голос, диалоги настроек/моделей
+  MainActivity.java              M3 Expressive UI, голос, настройки, QR и быстрый выбор TTS
   DuckJS.java                    JNI-мост, OkHttp HTTP/2, кэш, защита от 429, история
-  Prefs.java                     SharedPreferences (сервер, TTS, подтверждение HTTP)
-  TtsClient.java                 внешний TTS + каталог ElevenLabs (кэш 24 ч)
+  Prefs.java                     SharedPreferences (сервер, раздельные слоты TTS, HTTP confirm)
+  TtsClient.java                 внешний TTS + кэш ElevenLabs и голосов VPS (24 ч)
+  QrLite.java                    QR-энкодер без зависимостей (Byte mode, EC-L, v1–v4)
+  SetupServer.java               временный локальный HTTP-сервер с PIN и мульти-TTS формой
   L.java                         автолокализация RU / EN (Locale.getDefault())
 scripts/                         build_duckjs.sh, build_duckwatch.sh, setup-toolchain.sh
 ```

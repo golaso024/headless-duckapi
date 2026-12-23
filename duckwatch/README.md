@@ -28,10 +28,13 @@ Built **without Gradle or Android Studio** — the final signed APK is only **~1
 - **Model switcher & `FAST` / `THINK`** — live model list fetched from `/duckchat/v1/models` (24h cache); `THINK` toggle activates automatically only for models advertising `reasoningEffort`.
 - **Flexible Voice Output (TTS):**
   - **System TTS** (offline, `Pitch` & `Rate` sliders, system voice picker).
-  - **Server / Piper (Duo)** — in `MIC: SERVER`, passes `"audio": true` to `/v1/chat/completions` and receives text + WAV audio in a **single HTTP round-trip**; in `MIC: LOCAL`, calls `/v1/audio/speech` on the same server.
+  - **Server / Duo (Kokoro / Piper)** — in `MIC: SERVER`, passes `"audio": true` (and optional `"audio_voice"`) to `/v1/chat/completions` and receives text + WAV audio in a **single HTTP round-trip**; in `MIC: LOCAL`, calls `/v1/audio/speech`. Automatically syncs available voices from `/v1/audio/voices` (24h cache, long-press `🔊` to switch in 1 tap).
   - **ElevenLabs** — built-in 24h cached picker for your account voices (`/v1/voices`) and TTS models (`/v1/models` filtered by `can_do_text_to_speech`).
   - **Fish Audio** (`/v1/tts`, optional `reference_id`).
   - **Piper / Custom URL** (supports both simple `{"text": ...}` and OpenAI `/v1/audio/speech`).
+  - **Separate per-provider credential slots** — switching providers keeps every saved key intact.
+- **Phone / PC QR Setup (no watch typing!):** tap **`Setup from phone (QR)`** in `⚙` to spin up a temporary PIN-protected local HTTP server (`ServerSocket` on your Wi-Fi) with an on-watch QR code. Configure your server URL/key and **multiple TTS providers at once** in a mobile-friendly web form; auto-stops on save, close, or after 3 minutes.
+- **Quick TTS switcher:** long-press the **`🔊`** icon button for 1-tap switching across all configured TTS providers and synced VPS voices.
 - **Tiny-screen friendly formatting** — concise 1–3 sentence plain-text prompt + automatic stripping of `<citation>` tags, markdown, and LaTeX delimiters.
 
 ## Project Structure
@@ -41,10 +44,12 @@ duckjs.c                         QuickJS <-> JNI bridge (libduckjs.so) / CLI (li
 res/                             adaptive pixel-duck launcher icon (XML vectors)
 AndroidManifest.xml              manifest (minSdk 26, targetSdk 28)
 src/com/golaso/duckwatch/
-  MainActivity.java              M3 Expressive UI, voice input, Settings & model dialogs
+  MainActivity.java              M3 Expressive UI, voice input, Settings, QR & quick TTS dialogs
   DuckJS.java                    JNI bridge, OkHttp HTTP/2, cache, 429 guard, history
-  Prefs.java                     SharedPreferences (server, TTS, HTTP confirmation)
-  TtsClient.java                 external TTS client + ElevenLabs 24h catalog cache
+  Prefs.java                     SharedPreferences (server, per-provider TTS slots, HTTP confirm)
+  TtsClient.java                 external TTS client + ElevenLabs & VPS voices 24h cache
+  QrLite.java                    zero-dependency QR encoder (Byte mode, EC-L, v1–v4)
+  SetupServer.java               temporary PIN-protected local HTTP setup server (multi-TTS UI)
   L.java                         EN / RU auto-localization (Locale.getDefault())
 scripts/                         build_duckjs.sh, build_duckwatch.sh, setup-toolchain.sh
 ```

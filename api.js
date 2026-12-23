@@ -497,14 +497,49 @@ function cleanForSpeech(s) {
     .trim();
 }
 
-async function synthesizePiper(text) {
+async function fetchPiperVoices() {
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), 5000);
+  try {
+    const r = await fetch(PIPER_URL.replace(/\/+$/, '') + '/voices', { signal: ac.signal });
+    if (!r.ok) throw new Error('TTS voices HTTP ' + r.status);
+    const j = await r.json();
+    const list = [];
+    if (Array.isArray(j.kokoro)) {
+      for (const v of j.kokoro) list.push({ id: v, engine: 'kokoro' });
+    }
+    if (Array.isArray(j.piper_ru)) {
+      for (const v of j.piper_ru) list.push({ id: v, engine: 'piper' });
+    }
+    if (!list.length && Array.isArray(j.voices)) {
+      for (const v of j.voices) list.push(typeof v === 'string' ? { id: v, engine: 'tts' } : v);
+    }
+    return { default: j.default || '', kokoro: j.kokoro || [], piper_ru: j.piper_ru || [], voices: list };
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function handleAudioVoices(res) {
+  try {
+    const data = await fetchPiperVoices();
+    return sendJson(res, 200, data);
+  } catch (e) {
+    return sendError(res, 503, 'TTS voices unavailable: ' + ((e && e.message) || e), 'api_error');
+  }
+}
+
+async function synthesizePiper(text, voice) {
   const ac = new AbortController();
   const t = setTimeout(() => ac.abort(), 15000);
   try {
+    const payload = { text: cleanForSpeech(text).slice(0, 2000) };
+    const v = String(voice || '').trim();
+    if (v && v !== 'auto') payload.voice = v;
     const r = await fetch(PIPER_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text: cleanForSpeech(text).slice(0, 2000) }),
+      body: JSON.stringify(payload),
       signal: ac.signal,
     });
     if (!r.ok) {
@@ -526,8 +561,9 @@ async function handleAudioSpeech(req, res) {
   }
   const input = String((body && (body.input || body.text)) || '').trim();
   if (!input) return sendError(res, 400, 'input text is required');
+  const voice = String((body && (body.voice || body.audio_voice)) || '').trim();
   try {
-    const wav = await synthesizePiper(input);
+    const wav = await synthesizePiper(input, voice);
     res.writeHead(200, {
       'content-type': 'audio/wav',
       'content-length': String(wav.length),
@@ -609,7 +645,7 @@ async function handleChatCompletions(req, res, ctx) {
       const extraAudio = {};
       if (body.audio === true && text.trim()) {
         try {
-          const wav = await synthesizePiper(text);
+          const wav = await synthesizePiper(text, body.audio_voice || body.voice || '');
           extraAudio.audio_b64 = wav.toString('base64');
           extraAudio.audio_format = 'wav';
         } catch (ae) {
@@ -841,7 +877,7 @@ export function startApiServer(opts = {}) {
           service: 'headless-duckapi',
           mode: 'api',
           uptime_s: Math.floor((Date.now() - startedAt) / 1000),
-          endpoints: ['/v1/models', '/v1/chat/completions', '/v1/audio/speech'],
+          endpoints: ['/v1/models', '/v1/chat/completions', '/v1/audio/speech', '/v1/audio/voices'],
           auth: apiKeys.length ? 'bearer' : 'open',
           persistence: store ? 'sqlite' : 'memory',
           strict_models: strict,
@@ -856,6 +892,12 @@ export function startApiServer(opts = {}) {
       if (pathname.startsWith('/v1/models/') && (req.method === 'GET' || req.method === 'HEAD')) {
         const modelId = pathname.slice('/v1/models/'.length);
         try { await handleModelById(res, modelId, getModels); done(res.statusCode || 200); } catch (e) { done(500); sendError(res, 500, (e && e.message) || String(e), 'api_error'); }
+        return;
+      }
+
+      if (pathname === '/v1/audio/voices' && (req.method === 'GET' || req.method === 'HEAD')) {
+        await handleAudioVoices(res);
+        done(res.statusCode || 200);
         return;
       }
 

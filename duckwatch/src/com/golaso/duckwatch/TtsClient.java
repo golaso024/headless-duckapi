@@ -45,10 +45,111 @@ final class TtsClient {
         void onError(String message);
     }
 
+    interface ServerVoicesCallback {
+        void onLoaded(List<ElItem> voices, String serverDefault, boolean fromNetwork);
+        void onError(String message);
+    }
+
     private static final long EL_CACHE_TTL_MS = 24L * 60L * 60L * 1000L;
     private static final MediaType JSON_TYPE = MediaType.parse("application/json; charset=utf-8");
     private static final AtomicInteger PLAY_SEQ = new AtomicInteger(0);
     private static volatile MediaPlayer activePlayer = null;
+
+    // ===== Кэш и загрузка голосов VPS (Kokoro / Piper /v1/audio/voices, 24 ч) =====
+
+    static List<ElItem> parseServerVoices(String raw) {
+        List<ElItem> out = new ArrayList<>();
+        if (raw == null || raw.isEmpty()) return out;
+        try {
+            JSONObject obj = new JSONObject(raw);
+            JSONArray arr = obj.optJSONArray("voices");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    Object item = arr.opt(i);
+                    String id = "";
+                    String eng = "";
+                    if (item instanceof JSONObject) {
+                        id = ((JSONObject) item).optString("id", "").trim();
+                        eng = ((JSONObject) item).optString("engine", "").trim();
+                    } else if (item instanceof String) {
+                        id = ((String) item).trim();
+                    }
+                    if (id.isEmpty()) continue;
+                    String lbl = eng.isEmpty() ? id : (id + " · " + eng);
+                    out.add(new ElItem(id, lbl));
+                }
+            }
+        } catch (Throwable ignore) { }
+        return out;
+    }
+
+    static List<ElItem> getCachedServerVoices() {
+        SharedPreferences sp = Prefs.get();
+        if (sp != null) {
+            return parseServerVoices(sp.getString("srv_voices_json", null));
+        }
+        return new ArrayList<>();
+    }
+
+    static boolean isServerVoicesCacheFresh() {
+        SharedPreferences sp = Prefs.get();
+        if (sp == null) return false;
+        long ts = sp.getLong("srv_voices_ts", 0L);
+        String raw = sp.getString("srv_voices_json", null);
+        return raw != null && !raw.isEmpty() && (System.currentTimeMillis() - ts) < EL_CACHE_TTL_MS;
+    }
+
+    static void fetchServerVoicesAsync(boolean force, ServerVoicesCallback cb) {
+        final String url = Prefs.deriveServerVoicesUrl();
+        if (url.isEmpty()) {
+            cb.onError(L.t("Сначала настрой Server URL.", "Configure Server URL first."));
+            return;
+        }
+        if (Prefs.isInsecureHttp(url) && !Prefs.isInsecureHttpConfirmed()) {
+            cb.onError(L.t("HTTP не подтверждён в настройках.", "HTTP not confirmed in Settings."));
+            return;
+        }
+        if (!force && isServerVoicesCacheFresh()) {
+            SharedPreferences sp = Prefs.get();
+            String def = sp != null ? sp.getString("srv_voices_default", "") : "";
+            cb.onLoaded(getCachedServerVoices(), def, false);
+            return;
+        }
+        final String srvKey = Prefs.getServerKey();
+        new Thread(() -> {
+            Response resp = null;
+            try {
+                Request.Builder rb = new Request.Builder()
+                        .url(url)
+                        .get()
+                        .header("accept", "application/json");
+                if (!srvKey.isEmpty()) rb.header("authorization", "Bearer " + srvKey);
+                resp = DuckJS.CLIENT.newCall(rb.build()).execute();
+                int code = resp.code();
+                String raw = resp.body() != null ? resp.body().string() : "";
+                if (code < 200 || code >= 300) {
+                    throw new IllegalStateException(formatHttpError("Server voices", code, raw));
+                }
+                List<ElItem> list = parseServerVoices(raw);
+                String def = "";
+                try { def = new JSONObject(raw).optString("default", ""); } catch (Throwable ignore) { }
+                SharedPreferences sp = Prefs.get();
+                if (sp != null) {
+                    sp.edit()
+                      .putString("srv_voices_json", raw)
+                      .putString("srv_voices_default", def)
+                      .putLong("srv_voices_ts", System.currentTimeMillis())
+                      .apply();
+                }
+                cb.onLoaded(list, def, true);
+            } catch (Throwable e) {
+                String m = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                cb.onError(m);
+            } finally {
+                if (resp != null) resp.close();
+            }
+        }, "duck-srv-voices").start();
+    }
 
     private TtsClient() { }
 
@@ -331,6 +432,8 @@ final class TtsClient {
                     .put("model", "piper")
                     .put("input", text)
                     .put("response_format", "wav");
+            String srvVoice = Prefs.getServerTtsVoice();
+            if (!srvVoice.isEmpty()) body.put("voice", srvVoice);
             rb.url(speechUrl)
               .header("accept", "audio/*")
               .post(RequestBody.create(JSON_TYPE, body.toString()));

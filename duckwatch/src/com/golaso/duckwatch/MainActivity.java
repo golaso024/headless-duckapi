@@ -27,10 +27,12 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -147,10 +149,10 @@ public class MainActivity extends Activity {
 
         boolean round = getResources().getConfiguration().isScreenRound();
         append(round
-            ? "DuckWatch v13.\n\n"
+            ? "DuckWatch v15.\n\n"
             : L.t(
-                "DuckWatch v13.\nЛокально = ядро на устройстве (кэш + история + защита от 429).\nСервер = любой OpenAI-совместимый API (кнопка ⚙).\n\n",
-                "DuckWatch v13.\nLocal = on-device core (cache + history + 429 guard).\nServer = any OpenAI-compatible API (⚙ button).\n\n"));
+                "DuckWatch v15.\nЛокально = ядро на устройстве (QuickJS 2026-06-04).\nСервер = любой OpenAI-совместимый API (кнопка ⚙).\n\n",
+                "DuckWatch v15.\nLocal = on-device core (QuickJS 2026-06-04).\nServer = any OpenAI-compatible API (⚙ button).\n\n"));
         if (libError != null) {
             append(L.t("[ошибка загрузки ядра: ", "[core load error: ") + libError + "]\n\n");
             setStatus(L.t("Локальный режим недоступен.", "Local mode unavailable."));
@@ -162,8 +164,14 @@ public class MainActivity extends Activity {
         }
     }
 
+    private SetupServer setupServer;
+
     @Override
     protected void onDestroy() {
+        if (setupServer != null) {
+            setupServer.stop();
+            setupServer = null;
+        }
         TtsClient.stop();
         if (tts != null) {
             try { tts.stop(); tts.shutdown(); } catch (Throwable ignore) { }
@@ -263,6 +271,10 @@ public class MainActivity extends Activity {
 
         ttsBtn = new IconBtn(this, IconBtn.ICON_SPEAKER_OFF);
         ttsBtn.setOnClickListener(v -> toggleTts());
+        ttsBtn.setOnLongClickListener(v -> {
+            showQuickTtsPicker();
+            return true;
+        });
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(icoSz, icoSz);
         tLp.rightMargin = icoGap;
         utilRow.addView(ttsBtn, tLp);
@@ -491,6 +503,15 @@ public class MainActivity extends Activity {
         box.setPadding(dp(16), dp(8), dp(16), dp(8));
         sv.addView(box);
 
+        // --- Быстрая настройка с телефона/ПК (QR + локальный HTTP-сервер + PIN) ---
+        final Button phoneSetupBtn = pillButton(
+                L.t("Настроить с телефона (QR)", "Setup from phone (QR)"),
+                COL_LOCAL_BG, COL_LOCAL_FG, 12, true);
+        LinearLayout.LayoutParams qrBtnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        qrBtnLp.bottomMargin = dp(8);
+        box.addView(phoneSetupBtn, qrBtnLp);
+
         // --- Сервер ---
         box.addView(sectionLabel(L.t("Сервер (OpenAI-compatible)", "Server (OpenAI-compatible)")));
         final EditText edUrl = inputField("https://host/v1/chat/completions", Prefs.getServerUrl(),
@@ -577,23 +598,35 @@ public class MainActivity extends Activity {
 
         box.addView(sysBox);
 
-        // Блок внешнего TTS (ElevenLabs / Fish Audio / Piper / Custom)
+        // Блок внешнего TTS (отдельные поля для каждого провайдера — переключение ничего не затирает!)
+        final String[] curSrvVoice = {Prefs.getServerTtsVoice()};
+        final String[] bufElKey = {Prefs.getElKey()};
+        final String[] bufElVoice = {Prefs.getElVoiceId()};
+        final String[] bufElModel = {Prefs.getElModel()};
+        final String[] bufFishKey = {Prefs.getFishKey()};
+        final String[] bufFishRef = {Prefs.getFishRefId()};
+        final String[] bufCustUrl = {Prefs.getCustomTtsUrl()};
+        final String[] bufCustKey = {Prefs.getCustomTtsKey()};
+        final String[] bufCustVoice = {Prefs.getCustomTtsVoice()};
+        final String[] bufCustModel = {Prefs.getCustomTtsModel()};
+        final String[] shownExtProv = {""};
+
         final LinearLayout extBox = new LinearLayout(this);
         extBox.setOrientation(LinearLayout.VERTICAL);
 
-        final EditText edTtsUrl = inputField("TTS URL (Piper / /v1/audio/speech)", Prefs.getTtsUrl(),
+        final EditText edTtsUrl = inputField("TTS URL (Piper / /v1/audio/speech)", "",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         extBox.addView(edTtsUrl);
 
-        final EditText edTtsKey = inputField("TTS API Key", Prefs.getTtsApiKey(),
+        final EditText edTtsKey = inputField("TTS API Key", "",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         extBox.addView(edTtsKey);
 
-        final EditText edTtsVoice = inputField("Voice ID / Reference ID", Prefs.getTtsVoiceId(),
+        final EditText edTtsVoice = inputField("Voice ID / Reference ID", "",
                 InputType.TYPE_CLASS_TEXT);
         extBox.addView(edTtsVoice);
 
-        final EditText edTtsModel = inputField(L.t("Модель TTS (опц.)", "TTS Model (opt.)"), Prefs.getTtsModel(),
+        final EditText edTtsModel = inputField(L.t("Модель TTS (опц.)", "TTS Model (opt.)"), "",
                 InputType.TYPE_CLASS_TEXT);
         extBox.addView(edTtsModel);
 
@@ -617,14 +650,44 @@ public class MainActivity extends Activity {
 
         box.addView(extBox);
 
+        final LinearLayout duoBox = new LinearLayout(this);
+        duoBox.setOrientation(LinearLayout.VERTICAL);
+        final Button duoVoiceBtn = pillButton(serverVoiceButtonLabel(curSrvVoice[0]),
+                COL_SURFACE, COL_TEXT_PRI, 12, false);
+        duoVoiceBtn.setSingleLine(true);
+        duoVoiceBtn.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams dvLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+        dvLp.bottomMargin = dp(4);
+        duoBox.addView(duoVoiceBtn, dvLp);
+        duoVoiceBtn.setOnClickListener(v -> showServerVoicePicker(curSrvVoice, duoVoiceBtn));
+
         final TextView duoHint = new TextView(this);
         duoHint.setTextColor(COL_TEXT_SEC);
         duoHint.setTextSize(12);
         duoHint.setText(L.t(
-                "Озвучка Piper идёт с твоего сервера на том же порту (в режиме СЕРВЕР — за 1 запрос с ответом, в ЛОКАЛЬНОМ — через /v1/audio/speech).",
-                "Uses Piper on your server's port (SERVER mode: single Duo request; LOCAL mode: /v1/audio/speech)."));
-        duoHint.setPadding(0, dp(4), 0, dp(6));
-        box.addView(duoHint);
+                "Озвучка идёт с твоего сервера (в режиме СЕРВЕР — за 1 Duo-запрос, в ЛОКАЛЬНОМ — /v1/audio/speech). Голоса подтягиваются с /v1/audio/voices.",
+                "Audio comes from your server (SERVER: single Duo call; LOCAL: /v1/audio/speech). Voices sync from /v1/audio/voices."));
+        duoHint.setPadding(0, dp(2), 0, dp(6));
+        duoBox.addView(duoHint);
+        box.addView(duoBox);
+
+        final Runnable stashExtFields = () -> {
+            String sp0 = shownExtProv[0];
+            if (Prefs.TTS_ELEVENLABS.equals(sp0)) {
+                bufElKey[0] = edTtsKey.getText().toString();
+                bufElVoice[0] = edTtsVoice.getText().toString();
+                bufElModel[0] = edTtsModel.getText().toString();
+            } else if (Prefs.TTS_FISHAUDIO.equals(sp0)) {
+                bufFishKey[0] = edTtsKey.getText().toString();
+                bufFishRef[0] = edTtsVoice.getText().toString();
+            } else if (Prefs.TTS_CUSTOM.equals(sp0)) {
+                bufCustUrl[0] = edTtsUrl.getText().toString();
+                bufCustKey[0] = edTtsKey.getText().toString();
+                bufCustVoice[0] = edTtsVoice.getText().toString();
+                bufCustModel[0] = edTtsModel.getText().toString();
+            }
+        };
 
         final Runnable updateElLabels = () -> {
             String vid = edTtsVoice.getText().toString().trim();
@@ -644,7 +707,7 @@ public class MainActivity extends Activity {
 
         final Runnable refreshHttpWarn = () -> {
             String su = edUrl.getText().toString();
-            String tu = Prefs.TTS_CUSTOM.equals(curProvider[0]) ? edTtsUrl.getText().toString() : "";
+            String tu = Prefs.TTS_CUSTOM.equals(curProvider[0]) ? edTtsUrl.getText().toString() : bufCustUrl[0];
             boolean bad = Prefs.isInsecureHttp(su) || Prefs.isInsecureHttp(tu);
             httpWarn.setVisibility(bad ? View.VISIBLE : View.GONE);
         };
@@ -657,34 +720,47 @@ public class MainActivity extends Activity {
         edTtsUrl.addTextChangedListener(warnWatcher);
 
         final Runnable updateVisibility = () -> {
+            stashExtFields.run();
             String p = curProvider[0];
+            shownExtProv[0] = p;
             provBtn.setText(L.t("Провайдер: ", "Provider: ") + Prefs.getTtsProviderLabel(p));
             boolean isSys = Prefs.TTS_SYSTEM.equals(p);
             boolean isDuo = Prefs.TTS_SERVER_DUO.equals(p);
             sysBox.setVisibility(isSys ? View.VISIBLE : View.GONE);
             extBox.setVisibility((isSys || isDuo) ? View.GONE : View.VISIBLE);
-            duoHint.setVisibility(isDuo ? View.VISIBLE : View.GONE);
+            duoBox.setVisibility(isDuo ? View.VISIBLE : View.GONE);
             boolean isEl = Prefs.TTS_ELEVENLABS.equals(p);
             elVoiceBtn.setVisibility(isEl ? View.VISIBLE : View.GONE);
             elModelBtn.setVisibility(isEl ? View.VISIBLE : View.GONE);
-            if (isEl) {
+            if (isDuo) {
+                duoVoiceBtn.setText(serverVoiceButtonLabel(curSrvVoice[0]));
+            } else if (isEl) {
                 edTtsUrl.setVisibility(View.GONE);
                 edTtsKey.setHint("ElevenLabs API Key");
+                edTtsKey.setText(bufElKey[0]);
                 edTtsVoice.setHint("ElevenLabs Voice ID");
+                edTtsVoice.setText(bufElVoice[0]);
                 edTtsModel.setVisibility(View.VISIBLE);
                 edTtsModel.setHint(L.t("Модель (по умолч. eleven_flash_v2_5)", "Model (default eleven_flash_v2_5)"));
+                edTtsModel.setText(bufElModel[0]);
                 updateElLabels.run();
             } else if (Prefs.TTS_FISHAUDIO.equals(p)) {
                 edTtsUrl.setVisibility(View.GONE);
                 edTtsKey.setHint("Fish Audio API Key");
+                edTtsKey.setText(bufFishKey[0]);
                 edTtsVoice.setHint(L.t("Reference ID (опционально)", "Reference ID (optional)"));
+                edTtsVoice.setText(bufFishRef[0]);
                 edTtsModel.setVisibility(View.GONE);
             } else if (Prefs.TTS_CUSTOM.equals(p)) {
                 edTtsUrl.setVisibility(View.VISIBLE);
+                edTtsUrl.setText(bufCustUrl[0]);
                 edTtsKey.setHint(L.t("API Key (опционально)", "API Key (optional)"));
+                edTtsKey.setText(bufCustKey[0]);
                 edTtsVoice.setHint(L.t("Voice (опционально)", "Voice (optional)"));
+                edTtsVoice.setText(bufCustVoice[0]);
                 edTtsModel.setVisibility(View.VISIBLE);
                 edTtsModel.setHint(L.t("Модель (опц., для /audio/speech)", "Model (opt., for /audio/speech)"));
+                edTtsModel.setText(bufCustModel[0]);
             }
             refreshHttpWarn.run();
         };
@@ -707,20 +783,21 @@ public class MainActivity extends Activity {
         });
 
         final Runnable doSave = () -> {
+            stashExtFields.run();
             Prefs.saveServer(
                 edUrl.getText().toString(),
                 edKey.getText().toString(),
                 edServerModel.getText().toString()
             );
-            Prefs.saveTts(
+            Prefs.saveAllTts(
                 curProvider[0],
                 curPitch[0],
                 curRate[0],
                 curVoiceName[0],
-                edTtsKey.getText().toString(),
-                edTtsVoice.getText().toString(),
-                edTtsUrl.getText().toString(),
-                edTtsModel.getText().toString()
+                curSrvVoice[0],
+                bufElKey[0], bufElVoice[0], bufElModel[0],
+                bufFishKey[0], bufFishRef[0],
+                bufCustUrl[0], bufCustKey[0], bufCustVoice[0], bufCustModel[0]
             );
             if (Prefs.TTS_SYSTEM.equals(curProvider[0]) && ttsEnabled) {
                 ensureTts(this::applySystemTtsParams);
@@ -737,8 +814,9 @@ public class MainActivity extends Activity {
             .setTitle(L.t("Настройки", "Settings"))
             .setView(sv)
             .setPositiveButton(L.t("Сохранить", "Save"), (d, w) -> {
+                stashExtFields.run();
                 String su = edUrl.getText().toString().trim();
-                String tu = Prefs.TTS_CUSTOM.equals(curProvider[0]) ? edTtsUrl.getText().toString().trim() : "";
+                String tu = bufCustUrl[0].trim();
                 if (Prefs.isInsecureHttp(su) || Prefs.isInsecureHttp(tu)) {
                     new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                         .setTitle(L.t("Соединение не защищено (HTTP)", "Insecure connection (HTTP)"))
@@ -746,7 +824,11 @@ public class MainActivity extends Activity {
                                 "No padlock (http://) — network observers can see requests and API key. Switch to https://?"))
                         .setPositiveButton(L.t("Заменить на HTTPS", "Switch to HTTPS"), (d2, w2) -> {
                             if (Prefs.isInsecureHttp(su)) edUrl.setText("https://" + su.substring(7));
-                            if (Prefs.isInsecureHttp(tu)) edTtsUrl.setText("https://" + tu.substring(7));
+                            if (Prefs.isInsecureHttp(tu)) {
+                                String fixed = "https://" + tu.substring(7);
+                                bufCustUrl[0] = fixed;
+                                if (Prefs.TTS_CUSTOM.equals(shownExtProv[0])) edTtsUrl.setText(fixed);
+                            }
                             Prefs.setInsecureHttpConfirmed(false);
                             doSave.run();
                         })
@@ -768,6 +850,227 @@ public class MainActivity extends Activity {
             .setNegativeButton(L.t("Отмена", "Cancel"), null)
             .create();
         dlg.show();
+        phoneSetupBtn.setOnClickListener(v -> {
+            dlg.dismiss();
+            showPhoneSetupDialog();
+        });
+    }
+
+    String serverVoiceButtonLabel(String voiceId) {
+        if (voiceId == null || voiceId.trim().isEmpty()) {
+            return L.t("Голос сервера: Auto (EN/RU) ▾", "Server voice: Auto (EN/RU) ▾");
+        }
+        return L.t("Голос сервера: ", "Server voice: ") + voiceId.trim() + " ▾";
+    }
+
+    void showServerVoicePicker(String[] curSrvVoice, Button duoVoiceBtn) {
+        List<TtsClient.ElItem> cached = TtsClient.getCachedServerVoices();
+        if (TtsClient.isServerVoicesCacheFresh() && !cached.isEmpty()) {
+            presentServerVoiceList(cached, curSrvVoice, duoVoiceBtn);
+            return;
+        }
+        Toast.makeText(this, L.t("Загружаю голоса с сервера…", "Loading server voices…"), Toast.LENGTH_SHORT).show();
+        TtsClient.fetchServerVoicesAsync(false, new TtsClient.ServerVoicesCallback() {
+            @Override public void onLoaded(List<TtsClient.ElItem> voices, String def, boolean fromNetwork) {
+                runOnUiThread(() -> presentServerVoiceList(voices, curSrvVoice, duoVoiceBtn));
+            }
+            @Override public void onError(String message) {
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    void presentServerVoiceList(List<TtsClient.ElItem> voices, String[] curSrvVoice, Button duoVoiceBtn) {
+        final String cur = curSrvVoice != null ? curSrvVoice[0] : Prefs.getServerTtsVoice();
+        List<String> ids = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        ids.add("");
+        labels.add(L.t("Auto (EN=af_heart / RU=irina)", "Auto (EN=af_heart / RU=irina)"));
+        for (TtsClient.ElItem it : voices) {
+            ids.add(it.id);
+            labels.add(it.label);
+        }
+        int checked = 0;
+        for (int i = 0; i < ids.size(); i++) {
+            if (ids.get(i).equals(cur)) { checked = i; break; }
+        }
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(L.t("Голоса сервера", "Server voices"))
+            .setSingleChoiceItems(labels.toArray(new String[0]), checked, (d, which) -> {
+                String chosen = ids.get(which);
+                if (curSrvVoice != null) curSrvVoice[0] = chosen;
+                if (duoVoiceBtn != null) duoVoiceBtn.setText(serverVoiceButtonLabel(chosen));
+                Prefs.setServerTtsVoice(chosen);
+                if (duoVoiceBtn == null) {
+                    Prefs.setTtsProvider(Prefs.TTS_SERVER_DUO);
+                    ttsEnabled = true;
+                    DuckJS.setTtsEnabled(true);
+                    refreshControls();
+                    setStatus("TTS: " + (chosen.isEmpty() ? "Duo Auto" : chosen));
+                }
+                d.dismiss();
+            })
+            .setNeutralButton(L.t("Обновить", "Refresh"), (d, w) ->
+                TtsClient.fetchServerVoicesAsync(true, new TtsClient.ServerVoicesCallback() {
+                    @Override public void onLoaded(List<TtsClient.ElItem> v2, String def2, boolean fn) {
+                        runOnUiThread(() -> presentServerVoiceList(v2, curSrvVoice, duoVoiceBtn));
+                    }
+                    @Override public void onError(String message) {
+                        runOnUiThread(() -> Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show());
+                    }
+                })
+            )
+            .setNegativeButton(L.t("Отмена", "Cancel"), null)
+            .show();
+    }
+
+    /** Долгий тап по кнопке динамика: быстрый выбор TTS-провайдера и голосов VPS в 1 тап. */
+    void showQuickTtsPicker() {
+        final String curProv = Prefs.getTtsProvider();
+        final String[] providers = {
+            Prefs.TTS_SYSTEM, Prefs.TTS_SERVER_DUO, Prefs.TTS_ELEVENLABS, Prefs.TTS_FISHAUDIO, Prefs.TTS_CUSTOM
+        };
+        List<String> labels = new ArrayList<>();
+        int checked = 0;
+        for (int i = 0; i < providers.length; i++) {
+            String p = providers[i];
+            boolean ok = Prefs.hasTtsConfigured(p);
+            String mark = ok ? " ✓" : "";
+            String extra = "";
+            if (Prefs.TTS_SERVER_DUO.equals(p) && !Prefs.getServerTtsVoice().isEmpty()) {
+                extra = " (" + Prefs.getServerTtsVoice() + ")";
+            }
+            labels.add(Prefs.getTtsProviderLabel(p) + extra + mark);
+            if (p.equals(curProv)) checked = i;
+        }
+        final boolean hasServer = !Prefs.getServerUrl().isEmpty();
+        AlertDialog.Builder b = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(L.t("Быстрый выбор TTS", "Quick TTS switch"))
+            .setSingleChoiceItems(labels.toArray(new String[0]), checked, (d, which) -> {
+                String p = providers[which];
+                Prefs.setTtsProvider(p);
+                ttsEnabled = true;
+                DuckJS.setTtsEnabled(true);
+                if (Prefs.TTS_SYSTEM.equals(p)) ensureTts(this::applySystemTtsParams);
+                refreshControls();
+                setStatus("TTS: " + Prefs.getTtsProviderLabel(p));
+                d.dismiss();
+            })
+            .setNegativeButton(L.t("Закрыть", "Close"), null);
+        if (hasServer) {
+            b.setPositiveButton(L.t("Голоса VPS ▾", "VPS voices ▾"), (d, w) -> showServerVoicePicker(null, null));
+        }
+        b.show();
+    }
+
+    void showPhoneSetupDialog() {
+        if (setupServer != null) {
+            setupServer.stop();
+            setupServer = null;
+        }
+        final boolean round = getResources().getConfiguration().isScreenRound();
+        final AlertDialog[] holder = new AlertDialog[1];
+        final SetupServer srv = new SetupServer(new SetupServer.Listener() {
+            @Override public void onSaved(String summary) {
+                runOnUiThread(() -> {
+                    setupServer = null;
+                    if (Prefs.TTS_SYSTEM.equals(Prefs.getTtsProvider()) && ttsEnabled) {
+                        ensureTts(MainActivity.this::applySystemTtsParams);
+                    } else {
+                        applySystemTtsParams();
+                    }
+                    refreshControls();
+                    setStatus(summary);
+                    Toast.makeText(MainActivity.this, summary, Toast.LENGTH_LONG).show();
+                    if (holder[0] != null && holder[0].isShowing()) holder[0].dismiss();
+                });
+            }
+            @Override public void onError(String message) {
+                runOnUiThread(() -> setStatus(message));
+            }
+            @Override public void onStopped(String reason) {
+                runOnUiThread(() -> {
+                    setupServer = null;
+                    setStatus(reason);
+                    if (holder[0] != null && holder[0].isShowing()) holder[0].dismiss();
+                });
+            }
+        });
+        try {
+            srv.start();
+        } catch (Exception e) {
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(L.t("Настройка с телефона", "Setup from phone"))
+                .setMessage(L.t("Не удалось запустить локальный сервер: ", "Could not start local server: ")
+                        + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName())
+                        + L.t("\n\nПодключи часы/телефон к Wi-Fi и попробуй снова.", "\n\nConnect to Wi-Fi and try again."))
+                .setPositiveButton("OK", null)
+                .show();
+            return;
+        }
+        setupServer = srv;
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(round ? 14 : 18), dp(10), dp(round ? 14 : 18), dp(10));
+        sv.addView(box);
+
+        int qrPx = dp(round ? 144 : 196);
+        try {
+            ImageView iv = new ImageView(this);
+            iv.setImageBitmap(QrLite.encodeBitmap(srv.getQrUrl(), qrPx));
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            iv.setAdjustViewBounds(true);
+            GradientDrawable frame = new GradientDrawable();
+            frame.setColor(0xFFFFFFFF);
+            frame.setCornerRadius(dp(12));
+            iv.setBackground(frame);
+            iv.setPadding(dp(4), dp(4), dp(4), dp(4));
+            LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(qrPx, qrPx);
+            ivLp.bottomMargin = dp(8);
+            box.addView(iv, ivLp);
+        } catch (Throwable ignore) { }
+
+        TextView pinTv = new TextView(this);
+        pinTv.setText("PIN: " + srv.getPin());
+        pinTv.setTextColor(COL_LOCAL_BG);
+        pinTv.setTextSize(round ? 17 : 20);
+        pinTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        pinTv.setGravity(Gravity.CENTER);
+        box.addView(pinTv);
+
+        TextView urlTv = new TextView(this);
+        urlTv.setText(srv.getShortUrl());
+        urlTv.setTextColor(COL_TEXT_PRI);
+        urlTv.setTextSize(round ? 11.5f : 13f);
+        urlTv.setTypeface(Typeface.MONOSPACE);
+        urlTv.setGravity(Gravity.CENTER);
+        urlTv.setPadding(0, dp(2), 0, dp(6));
+        box.addView(urlTv);
+
+        TextView hintTv = new TextView(this);
+        hintTv.setText(L.t("Отсканируй камерой телефона (один Wi-Fi). Авто-стоп через 3 мин.",
+                "Scan with your phone camera (same Wi-Fi). Auto-stops in 3 min."));
+        hintTv.setTextColor(COL_TEXT_SEC);
+        hintTv.setTextSize(round ? 10.5f : 11.5f);
+        hintTv.setGravity(Gravity.CENTER);
+        box.addView(hintTv);
+
+        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(round ? null : L.t("Настройка с телефона", "Setup from phone"))
+            .setView(sv)
+            .setNegativeButton(L.t("Закрыть", "Close"), null)
+            .create();
+        d.setOnDismissListener(di -> {
+            if (setupServer == srv) {
+                srv.stop();
+                setupServer = null;
+            }
+        });
+        holder[0] = d;
+        d.show();
     }
 
     TextView sectionLabel(String text) {
@@ -1375,7 +1678,11 @@ public class MainActivity extends Activity {
         JSONObject body = new JSONObject();
         body.put("model", model);
         body.put("stream", false);
-        if (wantAudio) body.put("audio", true);
+        if (wantAudio) {
+            body.put("audio", true);
+            String sv = Prefs.getServerTtsVoice();
+            if (!sv.isEmpty()) body.put("audio_voice", sv);
+        }
         boolean sentEffort = effort != null && !effort.isEmpty() && !"none".equalsIgnoreCase(effort);
         if (sentEffort) body.put("reasoning_effort", effort);
         JSONArray msgs = new JSONArray();

@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 
 /**
  * Единое хранилище настроек DuckWatch (SharedPreferences).
+ * Каждый TTS-провайдер хранит свои креды отдельно — переключение ничего не затирает.
  * Никаких захардкоженных URL или ключей — всё задаёт пользователь.
  */
 final class Prefs {
@@ -27,25 +28,20 @@ final class Prefs {
         return get(DuckJS.App.ctx);
     }
 
+    private static String trimOrEmpty(String s) {
+        return s == null ? "" : s.trim();
+    }
+
+    private static String getStr(String key) {
+        SharedPreferences sp = get();
+        return sp != null ? trimOrEmpty(sp.getString(key, "")) : "";
+    }
+
     // ===== Настройки серверного режима (OpenAI-совместимый API) =====
 
-    static String getServerUrl() {
-        SharedPreferences sp = get();
-        String u = sp != null ? sp.getString("server_url", "") : "";
-        return u == null ? "" : u.trim();
-    }
-
-    static String getServerKey() {
-        SharedPreferences sp = get();
-        String k = sp != null ? sp.getString("server_key", "") : "";
-        return k == null ? "" : k.trim();
-    }
-
-    static String getServerModel() {
-        SharedPreferences sp = get();
-        String m = sp != null ? sp.getString("server_model", "") : "";
-        return m == null ? "" : m.trim();
-    }
+    static String getServerUrl() { return getStr("server_url"); }
+    static String getServerKey() { return getStr("server_key"); }
+    static String getServerModel() { return getStr("server_model"); }
 
     /** Приводит введённый пользователем адрес к полному OpenAI-эндпоинту (если не указан путь). */
     static String normalizeServerUrl(String raw) {
@@ -90,13 +86,24 @@ final class Prefs {
         return u + "/v1/audio/speech";
     }
 
+    /** Приводит URL сервера к виду .../v1/audio/voices для автоподтягивания голосов. */
+    static String deriveServerVoicesUrl() {
+        String u = getServerUrl();
+        if (u.isEmpty()) return "";
+        if (u.endsWith("/chat/completions")) {
+            return u.substring(0, u.length() - "/chat/completions".length()) + "/audio/voices";
+        }
+        if (u.endsWith("/v1")) return u + "/audio/voices";
+        return u + "/v1/audio/voices";
+    }
+
     static void saveServer(String url, String key, String model) {
         SharedPreferences sp = get();
         if (sp == null) return;
         sp.edit()
           .putString("server_url", normalizeServerUrl(url))
-          .putString("server_key", key == null ? "" : key.trim())
-          .putString("server_model", model == null ? "" : model.trim())
+          .putString("server_key", trimOrEmpty(key))
+          .putString("server_model", trimOrEmpty(model))
           .apply();
     }
 
@@ -107,10 +114,12 @@ final class Prefs {
           .remove("server_url")
           .remove("server_key")
           .remove("server_model")
+          .remove("srv_voices_json")
+          .remove("srv_voices_ts")
           .apply();
     }
 
-    // ===== Настройки озвучки (TTS) =====
+    // ===== Настройки озвучки (TTS) — раздельно для каждого провайдера =====
 
     static String getTtsProvider() {
         SharedPreferences sp = get();
@@ -120,12 +129,28 @@ final class Prefs {
         return TTS_SYSTEM;
     }
 
+    static void setTtsProvider(String provider) {
+        SharedPreferences sp = get();
+        if (sp == null) return;
+        String p = provider == null ? TTS_SYSTEM : provider;
+        sp.edit().putString("tts_provider", p).apply();
+    }
+
     static String getTtsProviderLabel(String p) {
-        if (TTS_SERVER_DUO.equals(p)) return L.t("Сервер / Piper (Duo)", "Server / Piper (Duo)");
+        if (TTS_SERVER_DUO.equals(p)) return L.t("Сервер / Duo", "Server / Duo");
         if (TTS_ELEVENLABS.equals(p)) return "ElevenLabs";
         if (TTS_FISHAUDIO.equals(p)) return "Fish Audio";
         if (TTS_CUSTOM.equals(p)) return "Piper / Custom URL";
         return L.t("Системный TTS", "System TTS");
+    }
+
+    static boolean hasTtsConfigured(String p) {
+        if (TTS_SYSTEM.equals(p)) return true;
+        if (TTS_SERVER_DUO.equals(p)) return !getServerUrl().isEmpty();
+        if (TTS_ELEVENLABS.equals(p)) return !getElKey().isEmpty();
+        if (TTS_FISHAUDIO.equals(p)) return !getFishKey().isEmpty();
+        if (TTS_CUSTOM.equals(p)) return !getCustomTtsUrl().isEmpty();
+        return false;
     }
 
     static float getTtsPitch() {
@@ -140,53 +165,130 @@ final class Prefs {
         return Math.max(0.7f, Math.min(1.4f, v));
     }
 
-    static String getTtsVoiceName() {
+    static String getTtsVoiceName() { return getStr("tts_voice_name"); }
+
+    // Server / Duo voice (пусто = авто на стороне сервера)
+    static String getServerTtsVoice() { return getStr("server_tts_voice"); }
+    static void setServerTtsVoice(String voice) {
         SharedPreferences sp = get();
-        String v = sp != null ? sp.getString("tts_voice_name", "") : "";
-        return v == null ? "" : v;
+        if (sp != null) sp.edit().putString("server_tts_voice", trimOrEmpty(voice)).apply();
     }
 
+    // ElevenLabs (с мягким чтением legacy tts_* ключей)
+    static String getElKey() {
+        String v = getStr("el_api_key");
+        if (!v.isEmpty()) return v;
+        return TTS_ELEVENLABS.equals(getTtsProvider()) ? getStr("tts_api_key") : "";
+    }
+    static String getElVoiceId() {
+        String v = getStr("el_voice_id");
+        if (!v.isEmpty()) return v;
+        return TTS_ELEVENLABS.equals(getTtsProvider()) ? getStr("tts_voice_id") : "";
+    }
+    static String getElModel() {
+        String v = getStr("el_model");
+        if (!v.isEmpty()) return v;
+        return TTS_ELEVENLABS.equals(getTtsProvider()) ? getStr("tts_model") : "";
+    }
+
+    // Fish Audio
+    static String getFishKey() {
+        String v = getStr("fish_api_key");
+        if (!v.isEmpty()) return v;
+        return TTS_FISHAUDIO.equals(getTtsProvider()) ? getStr("tts_api_key") : "";
+    }
+    static String getFishRefId() {
+        String v = getStr("fish_ref_id");
+        if (!v.isEmpty()) return v;
+        return TTS_FISHAUDIO.equals(getTtsProvider()) ? getStr("tts_voice_id") : "";
+    }
+
+    // Piper / Custom URL
+    static String getCustomTtsUrl() {
+        String v = getStr("custom_tts_url");
+        if (!v.isEmpty()) return v;
+        return TTS_CUSTOM.equals(getTtsProvider()) ? getStr("tts_url") : "";
+    }
+    static String getCustomTtsKey() {
+        String v = getStr("custom_tts_key");
+        if (!v.isEmpty()) return v;
+        return TTS_CUSTOM.equals(getTtsProvider()) ? getStr("tts_api_key") : "";
+    }
+    static String getCustomTtsVoice() {
+        String v = getStr("custom_tts_voice");
+        if (!v.isEmpty()) return v;
+        return TTS_CUSTOM.equals(getTtsProvider()) ? getStr("tts_voice_id") : "";
+    }
+    static String getCustomTtsModel() {
+        String v = getStr("custom_tts_model");
+        if (!v.isEmpty()) return v;
+        return TTS_CUSTOM.equals(getTtsProvider()) ? getStr("tts_model") : "";
+    }
+
+    // Совместимость: возвращают значения для текущего активного провайдера
     static String getTtsApiKey() {
-        SharedPreferences sp = get();
-        String k = sp != null ? sp.getString("tts_api_key", "") : "";
-        return k == null ? "" : k.trim();
+        String p = getTtsProvider();
+        if (TTS_ELEVENLABS.equals(p)) return getElKey();
+        if (TTS_FISHAUDIO.equals(p)) return getFishKey();
+        if (TTS_CUSTOM.equals(p)) return getCustomTtsKey();
+        return "";
     }
 
     static String getTtsVoiceId() {
-        SharedPreferences sp = get();
-        String v = sp != null ? sp.getString("tts_voice_id", "") : "";
-        return v == null ? "" : v.trim();
+        String p = getTtsProvider();
+        if (TTS_SERVER_DUO.equals(p)) return getServerTtsVoice();
+        if (TTS_ELEVENLABS.equals(p)) return getElVoiceId();
+        if (TTS_FISHAUDIO.equals(p)) return getFishRefId();
+        if (TTS_CUSTOM.equals(p)) return getCustomTtsVoice();
+        return "";
     }
 
     static String getTtsUrl() {
-        SharedPreferences sp = get();
-        String u = sp != null ? sp.getString("tts_url", "") : "";
-        return u == null ? "" : u.trim();
+        return getCustomTtsUrl();
     }
 
     static String getTtsModel() {
-        SharedPreferences sp = get();
-        String m = sp != null ? sp.getString("tts_model", "") : "";
-        return m == null ? "" : m.trim();
+        String p = getTtsProvider();
+        if (TTS_ELEVENLABS.equals(p)) return getElModel();
+        if (TTS_CUSTOM.equals(p)) return getCustomTtsModel();
+        return "";
     }
 
-    static void saveTts(String provider, float pitch, float rate, String voiceName,
-                        String apiKey, String voiceId, String url, String model) {
+    static String normUrlOrEmpty(String url) {
+        String u = trimOrEmpty(url);
+        if (!u.isEmpty() && !u.startsWith("http://") && !u.startsWith("https://")) {
+            u = "https://" + u;
+        }
+        return u;
+    }
+
+    static void saveAllTts(String activeProvider, float pitch, float rate, String sysVoiceName,
+                           String serverTtsVoice,
+                           String elKey, String elVoiceId, String elModel,
+                           String fishKey, String fishRefId,
+                           String customUrl, String customKey, String customVoice, String customModel) {
         SharedPreferences sp = get();
         if (sp == null) return;
-        String normUrl = url == null ? "" : url.trim();
-        if (!normUrl.isEmpty() && !normUrl.startsWith("http://") && !normUrl.startsWith("https://")) {
-            normUrl = "https://" + normUrl;
-        }
         sp.edit()
-          .putString("tts_provider", provider == null ? TTS_SYSTEM : provider)
+          .putString("tts_provider", activeProvider == null ? TTS_SYSTEM : activeProvider)
           .putFloat("tts_pitch", Math.max(0.6f, Math.min(1.6f, pitch)))
           .putFloat("tts_rate", Math.max(0.7f, Math.min(1.4f, rate)))
-          .putString("tts_voice_name", voiceName == null ? "" : voiceName)
-          .putString("tts_api_key", apiKey == null ? "" : apiKey.trim())
-          .putString("tts_voice_id", voiceId == null ? "" : voiceId.trim())
-          .putString("tts_url", normUrl)
-          .putString("tts_model", model == null ? "" : model.trim())
+          .putString("tts_voice_name", sysVoiceName == null ? "" : sysVoiceName)
+          .putString("server_tts_voice", trimOrEmpty(serverTtsVoice))
+          .putString("el_api_key", trimOrEmpty(elKey))
+          .putString("el_voice_id", trimOrEmpty(elVoiceId))
+          .putString("el_model", trimOrEmpty(elModel))
+          .putString("fish_api_key", trimOrEmpty(fishKey))
+          .putString("fish_ref_id", trimOrEmpty(fishRefId))
+          .putString("custom_tts_url", normUrlOrEmpty(customUrl))
+          .putString("custom_tts_key", trimOrEmpty(customKey))
+          .putString("custom_tts_voice", trimOrEmpty(customVoice))
+          .putString("custom_tts_model", trimOrEmpty(customModel))
+          // Очищаем старые общие поля, чтобы после очистки конкретного провайдера они не воскресали
+          .remove("tts_api_key")
+          .remove("tts_voice_id")
+          .remove("tts_url")
+          .remove("tts_model")
           .apply();
     }
 }
