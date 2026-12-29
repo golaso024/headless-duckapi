@@ -12,10 +12,21 @@ Built **without Gradle or Android Studio** — the final signed APK is only **~1
 
 1. **`MIC: LOCAL` (on-device, no server or API keys required)**
    - Runs the shared [`../core/duckai.js`](../core/duckai.js) core directly on the watch/phone inside embedded **QuickJS `2026-06-04`** (`libduckjs.so`).
-   - All network calls go through **OkHttp (HTTP/2 ALPN)** — required by `duck.ai` (HTTP/1.1 clients get `418 ERR_BN_LIMIT`).
-   - Persistent `SharedPreferences` cache for frontend metadata (25m) and solved challenge tokens (9m) — warm follow-ups send **1 request instead of 4**.
-   - Smart `HTTP 429` cooldown (`Retry-After` / exponential backoff), fail-fast on `401/403/404/429/451`, 3s minimum request interval, and automatic retry without history on `HTTP 400`.
-   - Bounded conversation history (up to 6 messages / 1,200 chars) with strict `user`/`assistant` alternation.
+   - **Chromium HTTP/2 + TLS transport (`v0.17+`):** `duck.ai` now enforces HTTP/2 *and* rejects legacy `OkHttp 3.14.9` TLS/HTTP/2 fingerprints with `418 ERR_BN_LIMIT`. `DuckWatch` keeps QuickJS for challenge solving while routing `https://duck.ai/*` requests through:
+     - **`CronetTransport`** (`DuckWatch-cronet.apk`) — standalone Chromium 143 `cronet-embedded` (no WebView, no Play Services, HTTP/2 + HTTP/3 QUIC).
+     - **`WebViewTransport`** (`DuckWatch.apk`) — lazy hidden `1×1` system `WebView` on `https://duck.ai/` (starts only on first `MIC: LOCAL` tap; 0 MB RAM in `MIC: SERVER` mode).
+     - **`OkHttp 3.14.9`** — automatic fallback if neither Cronet nor WebView is available (also used for `MIC: SERVER`, TTS, and OTA).
+   - Generates a fresh **RSA-2048 JWK** (`KeyPairGenerator`) and `SecureRandom` request IDs per session instead of using the public `FALLBACK_JWK`.
+   - Persistent `SharedPreferences` cache for frontend metadata (25m) and solved challenge tokens (9m) — warm follow-ups send **1 request instead of 4**. `CLEAR` resets both chat history and cached `duck.ai` tokens/cooldown.
+
+### Two APK Builds — The Funny Disk-vs-RAM Paradox (`v0.17+`)
+
+| APK | Size on disk | RAM overhead (`MIC: LOCAL`) | Engine | Best for |
+| --- | --- | --- | --- | --- |
+| **`DuckWatch.apk`** | **`~1.18 MiB`** | **~25–60 MB** (lazy!) | System `WebView` (Blink + V8 + DOM already inside Android) | Phones & Full Android watches (SL8541E) |
+| **`DuckWatch-cronet.apk`** | **`~7.25 MiB`** | **~5–15 MB** | Embedded **Chromium 143 `cronet-embedded`** (network-only, no WebView, no GMS) | **Real Wear OS 3–6 watches** (where WebView is often stripped) & low-RAM watches |
+
+> Smaller APK uses **more** RAM (Android has to spin up the full browser engine); bigger APK uses **less** RAM (bundles only Chromium's tiny network stack!). Both use the exact same signing key and can be upgraded over each other.
 
 2. **`MIC: SERVER` (any OpenAI-compatible API)**
    - Zero hardcoded URLs or keys — configure everything in the **`⚙`** Settings dialog.
@@ -46,14 +57,17 @@ res/                             adaptive pixel-duck launcher icon (XML vectors)
 AndroidManifest.xml              manifest (minSdk 26, targetSdk 28)
 src/com/golaso/duckwatch/
   MainActivity.java              M3 Expressive UI, voice input, Settings, QR, OTA & quick TTS dialogs
-  DuckJS.java                    JNI bridge, OkHttp HTTP/2, cache, 429 guard, history, OTA fallback
+  DuckJS.java                    JNI bridge, transport router (Cronet -> WebView -> OkHttp), fresh RSA JWK
+  WebViewTransport.java          lazy hidden 1x1 WebView (Chromium TLS/H2, +4 KB APK, 0 MB in SERVER mode)
   CoreUpdater.java               opt-in signed OTA updater for core/duckai.js (SHA-256 + APK cert)
   Prefs.java                     SharedPreferences (server, per-provider TTS slots, HTTP confirm, OTA)
   TtsClient.java                 external TTS client + ElevenLabs & VPS voices 24h cache
   QrLite.java                    zero-dependency QR encoder (Byte mode, EC-L, v1–v4)
   SetupServer.java               temporary PIN-protected local HTTP setup server (multi-TTS UI)
   L.java                         EN / RU auto-localization (Locale.getDefault())
-scripts/                         build_duckjs.sh, build_duckwatch.sh, setup-toolchain.sh
+src_cronet/com/golaso/duckwatch/
+  CronetTransport.java           standalone Chromium 143 cronet-embedded transport (zero WebView/GMS)
+scripts/                         build_duckjs.sh, build_duckwatch.sh, build_duckwatch_cronet.sh, setup-toolchain.sh, setup-cronet.sh
 ```
 
 > Both `quickjs-2026-06-04/` (minimal C/header extract) and `jars/` (`okhttp-3.14.9.jar`, `okio-1.17.6.jar`, `jsr305-3.0.2.jar`) are downloaded and SHA-256 verified by `scripts/setup-toolchain.sh`; `duckai.js` is staged from `../core/duckai.js` into `build/assets/duckai.js` at build time.
@@ -65,7 +79,9 @@ Requirements: JDK 17+ (`javac`), `gcc`, `libcurl-dev`, `xz-utils`, `unzip`, `cur
 ```bash
 bash scripts/setup-toolchain.sh      # downloads build-tools r34, android-34, NDK r27c, QuickJS 2026-06-04 & Maven jars (SHA-256 verified)
 bash scripts/build_duckjs.sh         # builds libduckjs.so (arm64-v8a + armeabi-v7a, -lm, 16KB align)
-bash scripts/build_duckwatch.sh      # stages ../core/duckai.js, builds & signs out/DuckWatch.apk
+bash scripts/build_duckwatch.sh      # stages ../core/duckai.js, builds slim out/DuckWatch.apk (~1.18 MiB)
+bash scripts/setup-cronet.sh         # optional: downloads & SHA-256 verifies Chromium 143 cronet-embedded
+bash scripts/build_duckwatch_cronet.sh # builds out/DuckWatch-cronet.apk (~7.25 MiB, zero WebView/GMS)
 ```
 
 > Note: both Android targets in `scripts/build_duckjs.sh` link `-lm` (QuickJS uses `libm.so`) and pass `-Wl,-z,max-page-size=16384` for 16 KB page-size Android 15+ devices.

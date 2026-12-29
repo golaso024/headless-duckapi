@@ -1652,7 +1652,7 @@ async function getTokenInfo(fetchFn, opts = {}) {
       if (ra != null) err.retryAfter = ra;
       throw err;
     }
-    const { token, fallback } = await solveChallenge(challenge, { ua: UA, stack: opts.stack || STACK });
+    const { token, fallback } = await solveChallenge(challenge, { ua: opts.ua || UA, stack: opts.stack || STACK });
     if (log && log.log) log.log('[duckai] challenge solved, fallback=' + fallback);
     if (!fallback) {
       const ts = Date.now();
@@ -1707,8 +1707,8 @@ const FALLBACK_JWK = {kty:"RSA",alg:"RSA-OAEP-256",e:"AQAB",n:"sC3nTTARmuTwcvF0Q
 const JWK_TTL_MS = 10 * 60 * 1000;
 let cachedJwk = null;
 
-async function makeDurableStream() {
-  let jwk = cachedJwk && (Date.now() - cachedJwk.ts < JWK_TTL_MS) ? cachedJwk.jwk : null;
+async function makeDurableStream(overrides = {}) {
+  let jwk = overrides.durableJwk || (cachedJwk && (Date.now() - cachedJwk.ts < JWK_TTL_MS) ? cachedJwk.jwk : null);
   if (!jwk) {
     try {
       if (typeof crypto !== 'undefined' && crypto.subtle) {
@@ -1722,7 +1722,7 @@ async function makeDurableStream() {
     } catch (e) { /* fall through */ }
   }
   if (!jwk) jwk = FALLBACK_JWK;
-  return { messageId: uuidv4(), conversationId: uuidv4(), publicKey: jwk };
+  return { messageId: overrides.msgId || uuidv4(), conversationId: overrides.convId || uuidv4(), publicKey: jwk };
 }
 
 // ----------------------------------------------------------------------------
@@ -1730,7 +1730,7 @@ async function makeDurableStream() {
 // stats (optional) — { bump(field, n?) } — feeds bot metrics: solves,
 // fallbacks, 418/429 hits, retries, successes.
 // ----------------------------------------------------------------------------
-export async function chat({ model, messages, effort = 'none', webSearch = false, image = false, fetchFn, signal, onDelta, onImageEvent, store, maxRetries = 3, stats, logger, retry429 = false }) {
+export async function chat({ model, messages, effort = 'none', webSearch = false, image = false, fetchFn, signal, onDelta, onImageEvent, store, maxRetries = 3, stats, logger, retry429 = false, durableJwk, msgId, convId, journeyId, respId, uaOverride }) {
   const f = fetchFn || duckaiFetch;
   const log = logger || console;
   const bump = (k, n) => { try { if (stats && stats.bump) stats.bump(k, n); } catch (e) {} };
@@ -1758,7 +1758,7 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
     canDelegateImageGeneration: image ? true : null,
     replySuggestionsVersion: 1,
     canShowGreeting: false,
-    durableStream: await makeDurableStream(),
+    durableStream: await makeDurableStream({ durableJwk, msgId, convId }),
   };
 
   const key = cacheKey(fetchFn);
@@ -1804,7 +1804,7 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
 
     let token;
     try {
-      const info = await getTokenInfo(fetchFn, { store, stack, logger: log, signal });
+      const info = await getTokenInfo(fetchFn, { store, stack, logger: log, signal, ua: uaOverride || UA });
       token = info.token;
       if (info.reused) bump('duck_token_reused');
     } catch (e) {
@@ -1835,13 +1835,13 @@ export async function chat({ model, messages, effort = 'none', webSearch = false
     const headers = Object.assign({}, baseHeaders(), {
       accept: 'text/event-stream',
       priority: 'u=1, i',
-      'x-ddg-journey-id': randomHex(16),
+      'x-ddg-journey-id': journeyId || randomHex(16),
       'x-fe-signals': createFESignals(),
       'x-vqd-hash-1': token,
       // Consent-era headers (Dec 2026 protocol, verified on a captured real
       // frontend chat request). Without them duck.ai answers 418 ERR_CHALLENGE
       // even to a perfectly solved token over HTTP/2.
-      'x-duckai-response-id': uuidv4(),
+      'x-duckai-response-id': respId || uuidv4(),
       'x-duckai-continuation': 'resubmit-context',
       'x-duckai-tool-approval': 'web-search',
       'x-duckai-consent-purposes': 'user-location,image-generation,web-search,url-fetch',

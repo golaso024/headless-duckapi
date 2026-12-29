@@ -1,5 +1,13 @@
 # Changelog
 
+## DuckWatch v0.17 (2026-12-29) — Chromium Transports (Lazy WebView & Standalone Cronet 143)
+
+- **Root cause fixed (`HTTP 418 ERR_BN_LIMIT`):** `duck.ai` began rejecting `OkHttp 3.14.9`'s legacy TLS/HTTP/2 fingerprint on `POST /duckchat/v1/chat` even with a bit-exact solved QuickJS token (`MATCH_ALL` vs Node.js V8).
+- **Two APK flavors in the same release (the disk-vs-RAM paradox):**
+  - **`DuckWatch.apk` (`~1.18 MiB`, ~25–60 MB RAM):** adds `WebViewTransport.java` — a lazy `1×1` hidden system `WebView` on an empty `https://duck.ai/` shell (initializes only on first `MIC: LOCAL` tap; **0 MB RAM** in `MIC: SERVER` mode) with automatic fallback to `OkHttp`.
+  - **`DuckWatch-cronet.apk` (`~7.25 MiB`, ~5–15 MB RAM):** adds `CronetTransport.java` bundling standalone Chromium 143 (`org.chromium.net:cronet-embedded:143.7445.0`, `arm64-v8a` + `armeabi-v7a`, **no WebView, no Play Services**) via SHA-256-pinned `scripts/setup-cronet.sh` + `scripts/build_duckwatch_cronet.sh`.
+- **Crypto & hygiene:** generates a fresh RSA-2048 JWK (`KeyPairGenerator`) and `SecureRandom` UUID/hex request IDs per session (optional backward-compatible overrides in `core/duckai.js`: `durableJwk`, `msgId`, `convId`, `journeyId`, `respId`, `uaOverride`), sends raw UTF-8 `application/json` (no `; charset=utf-8` on OkHttp fallback), splits `ERR_BN_LIMIT [code]` / `ERR_RATE_LIMIT` / `ERR_CHALLENGE` in `formatError()`, and clears cached `duckai_token`/`duckai_fe_meta`/cooldown on `CLEAR`.
+
 ## DuckWatch v0.16 (2026-12-29) — Opt-in Signed OTA Core Updates
 
 - **Signed OTA updater (`CoreUpdater.java`):** update `core/duckai.js` without reinstalling `DuckWatch.apk`. Downloads `duckai.js`, `duckai.js.sig`, and `core-meta.json` from the rolling `duckai-core` GitHub Release over HTTPS, checks size bounds, verifies `SHA-256` and `SHA256withRSA` against the **APK's own signing certificate**, runs a QuickJS `nativeLoadModule` smoke-test (8 MB stack, mutex-guarded against concurrent loads), and atomically swaps `files/duckai.js`.

@@ -131,6 +131,7 @@ public class MainActivity extends Activity {
         normalizeEffortForModel();
 
         buildUi();
+        WebViewTransport.bindActivity(this);
         if (ttsEnabled && Prefs.TTS_SYSTEM.equals(Prefs.getTtsProvider())) {
             ensureTts(null);
         }
@@ -162,12 +163,14 @@ public class MainActivity extends Activity {
             });
         }
 
+        boolean isCronet = DuckJS.hasCronet();
+        String verTag = isCronet ? "DuckWatch v17 (Cronet)." : "DuckWatch v17.";
         boolean compact = isCompactScreen();
         append(compact
-            ? "DuckWatch v16.\n\n"
+            ? verTag + "\n\n"
             : L.t(
-                "DuckWatch v16.\nЛокально = ядро на устройстве (QuickJS 2026-06-04).\nСервер = любой OpenAI-совместимый API (кнопка ⚙).\n\n",
-                "DuckWatch v16.\nLocal = on-device core (QuickJS 2026-06-04).\nServer = any OpenAI-compatible API (⚙ button).\n\n"));
+                verTag + "\nЛокально = ядро на устройстве (QuickJS 2026-06-04).\nСервер = любой OpenAI-совместимый API (кнопка ⚙).\n\n",
+                verTag + "\nLocal = on-device core (QuickJS 2026-06-04).\nServer = any OpenAI-compatible API (⚙ button).\n\n"));
         if (libError != null) {
             append(L.t("[ошибка загрузки ядра: ", "[core load error: ") + libError + "]\n\n");
             setStatus(L.t("Локальный режим недоступен.", "Local mode unavailable."));
@@ -183,6 +186,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        WebViewTransport.detach(this);
         if (setupServer != null) {
             setupServer.stop();
             setupServer = null;
@@ -327,6 +331,8 @@ public class MainActivity extends Activity {
             history.clear();
             log.setLength(0);
             chat.setText("");
+            android.content.SharedPreferences dsp = DuckJS.prefs();
+            if (dsp != null) dsp.edit().remove("duckai_token").remove("duckai_fe_meta").remove("cooldown_until").remove("cooldown_strikes").apply();
             setStatus(L.t("Память очищена.", "Memory cleared."));
         });
         utilRow.addView(clearBtn, new LinearLayout.LayoutParams(dp(compact ? 60 : 78), dp(compact ? 30 : 38)));
@@ -1721,7 +1727,19 @@ public class MainActivity extends Activity {
             return L.t("HTTP 451: сервис недоступен в этом регионе/IP.", "HTTP 451: unavailable in this region/IP.");
         }
         if (low.contains("http 418")) {
-            return L.t("HTTP 418: проверка отклонена, токен сброшен — попробуй ещё раз.", "HTTP 418: challenge rejected, token reset — retry.");
+            String code = "";
+            java.util.regex.Matcher cm = java.util.regex.Pattern.compile("overrideCode\\\":\\\"([a-f0-9]+)").matcher(msg);
+            if (cm.find()) code = " [" + cm.group(1) + "]";
+            if (low.contains("err_bn_limit")) {
+                return L.t("HTTP 418 ERR_BN_LIMIT" + code + ": антибот отклонил транспорт/IP. Попробуй MIC: SERVER или сборку Cronet.",
+                           "HTTP 418 ERR_BN_LIMIT" + code + ": antibot rejected transport/IP. Try MIC: SERVER or the Cronet build.");
+            }
+            if (low.contains("err_rate_limit")) {
+                return L.t("HTTP 418 ERR_RATE_LIMIT" + code + ": лимит запросов — сделай паузу.",
+                           "HTTP 418 ERR_RATE_LIMIT" + code + ": rate limited — wait a bit.");
+            }
+            return L.t("HTTP 418 ERR_CHALLENGE" + code + ": проверка отклонена — нажми СБРОС и повтори.",
+                       "HTTP 418 ERR_CHALLENGE" + code + ": challenge rejected — tap CLEAR and retry.");
         }
         return msg;
     }

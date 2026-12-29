@@ -151,6 +151,8 @@ public class DuckJS {
         int count = 0;
         boolean hit429 = false;
         int retryAfterSec = 0;
+        boolean useCronet = false;
+        boolean useWebView = false;
     }
 
     static final long MODELS_TTL_MS = 24L * 60L * 60L * 1000L;
@@ -449,13 +451,30 @@ public class DuckJS {
                 }
                 org.json.JSONArray msgs = buildMessages(systemPrompt, histCopy, question);
                 String eff = (effort == null || effort.isEmpty()) ? "none" : effort;
-                String opts = new JSONObject()
+                boolean useCronet = false;
+                if (hasCronet() && sCronetReady != null) {
+                    try { useCronet = Boolean.TRUE.equals(sCronetReady.invoke(null, App.ctx)); } catch (Throwable ignore) { }
+                }
+                reqStats.useCronet = useCronet;
+                String wvUa = "";
+                if (!useCronet && WebViewTransport.ensureReady()) {
+                    reqStats.useWebView = true;
+                    wvUa = WebViewTransport.getUserAgent();
+                }
+                JSONObject jwk = getFreshDurableJwk();
+                JSONObject optsObj = new JSONObject()
                         .put("model", model)
                         .put("messages", msgs)
                         .put("effort", eff)
                         .put("maxRetries", 1)
-                        .put("seedCache", buildSeedCache())
-                        .toString();
+                        .put("durableJwk", jwk)
+                        .put("msgId", secureUuidV4())
+                        .put("convId", secureUuidV4())
+                        .put("journeyId", secureHex(16))
+                        .put("respId", secureUuidV4())
+                        .put("seedCache", buildSeedCache());
+                if (!wvUa.isEmpty()) optsObj.put("uaOverride", wvUa);
+                String opts = optsObj.toString();
                 nativeRun(h, b64e(opts.getBytes(StandardCharsets.UTF_8)));
 
                 long deadline = System.currentTimeMillis() + 300_000; // 5 минут максимум
@@ -549,6 +568,48 @@ public class DuckJS {
         String headersResp = "{}";
         String bodyResp = "";
         String err = null;
+        if (url.startsWith("https://duck.ai") && reqStats.useCronet && sCronetFetch != null) {
+            try {
+                String[] cr = (String[]) sCronetFetch.invoke(null, App.ctx, url, method, headersJson, body, 60_000L);
+                status = Integer.parseInt(cr[0]);
+                headersResp = cr[1];
+                bodyResp = cr[2];
+                err = (cr[3] == null || cr[3].isEmpty()) ? null : cr[3];
+                if (status == 429) {
+                    reqStats.hit429 = true;
+                    try {
+                        JSONObject ch = new JSONObject(headersResp);
+                        int ra = parseRetryAfterSec(ch.optString("retry-after", ""));
+                        if (ra > reqStats.retryAfterSec) reqStats.retryAfterSec = ra;
+                    } catch (Throwable ignore) { }
+                }
+            } catch (Throwable ce) {
+                err = ce.getClass().getSimpleName() + ": " + ce.getMessage();
+            }
+            nativeResolve(h, id, status, b64e(headersResp.getBytes(StandardCharsets.UTF_8)),
+                    b64e(bodyResp.getBytes(StandardCharsets.UTF_8)),
+                    err == null ? "" : b64e(err.getBytes(StandardCharsets.UTF_8)));
+            return;
+        }
+        if (url.startsWith("https://duck.ai") && reqStats.useWebView) {
+            WebViewTransport.Resp wr = WebViewTransport.fetchSync(url, method, headersJson, body, 60_000L);
+            status = wr.status;
+            headersResp = wr.headersJson;
+            bodyResp = wr.body;
+            err = wr.err;
+            if (status == 429) {
+                reqStats.hit429 = true;
+                try {
+                    JSONObject wh = new JSONObject(headersResp);
+                    int ra = parseRetryAfterSec(wh.optString("retry-after", ""));
+                    if (ra > reqStats.retryAfterSec) reqStats.retryAfterSec = ra;
+                } catch (Throwable ignore) { }
+            }
+            nativeResolve(h, id, status, b64e(headersResp.getBytes(StandardCharsets.UTF_8)),
+                    b64e(bodyResp.getBytes(StandardCharsets.UTF_8)),
+                    err == null ? "" : b64e(err.getBytes(StandardCharsets.UTF_8)));
+            return;
+        }
         try {
             JSONObject hs = new JSONObject(headersJson);
             // content-type уходит в RequestBody, остальное — по одному (OkHttp часть
@@ -564,7 +625,7 @@ public class DuckJS {
             Request.Builder rb = new Request.Builder().url(url)
                     .method(method == null || method.isEmpty() ? "GET" : method.toUpperCase(java.util.Locale.US),
                             hasBody ? RequestBody.create(
-                                    MediaType.parse(contentType == null ? "application/json" : contentType), body)
+                                    MediaType.parse(contentType == null ? "application/json" : contentType), body.getBytes(StandardCharsets.UTF_8))
                             : null);
             it = hs.keys();
             while (it.hasNext()) {
@@ -605,6 +666,91 @@ public class DuckJS {
     }
 
     // ===== утилиты =====
+
+    private static volatile Boolean sHasCronet = null;
+    private static volatile java.lang.reflect.Method sCronetReady = null;
+    private static volatile java.lang.reflect.Method sCronetFetch = null;
+
+    static boolean hasCronet() {
+        Boolean cached = sHasCronet;
+        if (cached != null) return cached;
+        try {
+            Class<?> c = Class.forName("com.golaso.duckwatch.CronetTransport");
+            sCronetReady = c.getMethod("ensureReady", android.content.Context.class);
+            sCronetFetch = c.getMethod("fetchSync", android.content.Context.class,
+                    String.class, String.class, String.class, String.class, long.class);
+            sHasCronet = Boolean.TRUE;
+        } catch (Throwable ignore) {
+            sHasCronet = Boolean.FALSE;
+        }
+        return sHasCronet;
+    }
+
+    private static volatile JSONObject cachedRsaJwk = null;
+    private static volatile long cachedRsaJwkTs = 0L;
+    private static final java.security.SecureRandom SEC_RAND = new java.security.SecureRandom();
+
+    private static byte[] stripLeadingZero(byte[] b) {
+        if (b.length > 1 && b[0] == 0) {
+            byte[] out = new byte[b.length - 1];
+            System.arraycopy(b, 1, out, 0, out.length);
+            return out;
+        }
+        return b;
+    }
+
+    private static String b64UrlNoPad(byte[] b) {
+        return Base64.encodeToString(b, Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+    }
+
+    private static JSONObject getFreshDurableJwk() throws Exception {
+        long now = System.currentTimeMillis();
+        JSONObject cur = cachedRsaJwk;
+        if (cur != null && (now - cachedRsaJwkTs) < 10L * 60L * 1000L) return cur;
+        java.security.KeyPairGenerator kpg = java.security.KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048, SEC_RAND);
+        java.security.interfaces.RSAPublicKey pub =
+                (java.security.interfaces.RSAPublicKey) kpg.generateKeyPair().getPublic();
+        JSONObject jwk = new JSONObject();
+        jwk.put("kty", "RSA");
+        jwk.put("alg", "RSA-OAEP-256");
+        jwk.put("e", b64UrlNoPad(stripLeadingZero(pub.getPublicExponent().toByteArray())));
+        jwk.put("n", b64UrlNoPad(stripLeadingZero(pub.getModulus().toByteArray())));
+        jwk.put("use", "enc");
+        jwk.put("ext", true);
+        jwk.put("key_ops", new org.json.JSONArray().put("encrypt"));
+        cachedRsaJwk = jwk;
+        cachedRsaJwkTs = now;
+        return jwk;
+    }
+
+    private static String secureHex(int byteLen) {
+        byte[] b = new byte[byteLen];
+        SEC_RAND.nextBytes(b);
+        char[] hex = "0123456789abcdef".toCharArray();
+        char[] out = new char[byteLen * 2];
+        for (int i = 0; i < byteLen; i++) {
+            int v = b[i] & 0xFF;
+            out[i * 2] = hex[v >>> 4];
+            out[i * 2 + 1] = hex[v & 0x0F];
+        }
+        return new String(out);
+    }
+
+    private static String secureUuidV4() {
+        byte[] b = new byte[16];
+        SEC_RAND.nextBytes(b);
+        b[6] = (byte) ((b[6] & 0x0F) | 0x40);
+        b[8] = (byte) ((b[8] & 0x3F) | 0x80);
+        char[] hex = "0123456789abcdef".toCharArray();
+        StringBuilder sb = new StringBuilder(36);
+        for (int i = 0; i < 16; i++) {
+            if (i == 4 || i == 6 || i == 8 || i == 10) sb.append('-');
+            int v = b[i] & 0xFF;
+            sb.append(hex[v >>> 4]).append(hex[v & 0x0F]);
+        }
+        return sb.toString();
+    }
 
     static String b64e(byte[] b) {
         return Base64.encodeToString(b, Base64.NO_WRAP);
