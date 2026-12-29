@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { openApiStore } from '../api-store.js';
+import { openApiStore } from '../server/api-store.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'duckapi-store-'));
 let passed = 0;

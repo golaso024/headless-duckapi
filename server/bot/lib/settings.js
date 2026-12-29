@@ -4,7 +4,7 @@
 import { api, db } from 'sdk';
 import { eq, desc } from 'sdk/db';
 import { chats, messages } from '../schema.js';
-import { getModels } from './duckai.js';
+import { getModels } from '../../../core/duckai.js';
 import { mainKeyboard, escHtml } from './reply.js';
 
 export const DEFAULT_MODEL = 'gpt-5.4-mini';

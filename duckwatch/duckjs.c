@@ -581,12 +581,12 @@ int main(int argc, char **argv) {
 
     Duck *d = duck_new();
 
-    // путь к ядру: $DUCKAI_JS, иначе ./duckai.js, иначе ./assets/duckai.js, иначе ../bot/lib/duckai.js
+    // путь к ядру: $DUCKAI_JS, иначе ./duckai.js, иначе ./assets/duckai.js, иначе ../core/duckai.js
     const char *core = getenv("DUCKAI_JS");
     if (!core) core = "duckai.js";
     FILE *f = fopen(core, "rb");
     if (!f) { core = "assets/duckai.js"; f = fopen(core, "rb"); }
-    if (!f) { core = "../bot/lib/duckai.js"; f = fopen(core, "rb"); }
+    if (!f) { core = "../core/duckai.js"; f = fopen(core, "rb"); }
     if (!f) { fprintf(stderr, "no duckai.js (укажи DUCKAI_JS=/путь/к/duckai.js)\n"); return 1; }
     fseek(f, 0, SEEK_END);
     long n = ftell(f);

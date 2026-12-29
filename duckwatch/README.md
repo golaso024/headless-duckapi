@@ -11,7 +11,7 @@ Built **without Gradle or Android Studio** — the final signed APK is only **~1
 ## Two Modes
 
 1. **`MIC: LOCAL` (on-device, no server or API keys required)**
-   - Runs the shared [`../bot/lib/duckai.js`](../bot/lib/duckai.js) core directly on the watch/phone inside embedded **QuickJS `2026-06-04`** (`libduckjs.so`).
+   - Runs the shared [`../core/duckai.js`](../core/duckai.js) core directly on the watch/phone inside embedded **QuickJS `2026-06-04`** (`libduckjs.so`).
    - All network calls go through **OkHttp (HTTP/2 ALPN)** — required by `duck.ai` (HTTP/1.1 clients get `418 ERR_BN_LIMIT`).
    - Persistent `SharedPreferences` cache for frontend metadata (25m) and solved challenge tokens (9m) — warm follow-ups send **1 request instead of 4**.
    - Smart `HTTP 429` cooldown (`Retry-After` / exponential backoff), fail-fast on `401/403/404/429/451`, 3s minimum request interval, and automatic retry without history on `HTTP 400`.
@@ -54,7 +54,7 @@ src/com/golaso/duckwatch/
 scripts/                         build_duckjs.sh, build_duckwatch.sh, setup-toolchain.sh
 ```
 
-> Both `quickjs-2026-06-04/` (minimal C/header extract) and `jars/` (`okhttp-3.14.9.jar`, `okio-1.17.6.jar`, `jsr305-3.0.2.jar`) are downloaded and SHA-256 verified by `scripts/setup-toolchain.sh`; `duckai.js` is staged from `../bot/lib/duckai.js` into `build/assets/duckai.js` at build time.
+> Both `quickjs-2026-06-04/` (minimal C/header extract) and `jars/` (`okhttp-3.14.9.jar`, `okio-1.17.6.jar`, `jsr305-3.0.2.jar`) are downloaded and SHA-256 verified by `scripts/setup-toolchain.sh`; `duckai.js` is staged from `../core/duckai.js` into `build/assets/duckai.js` at build time.
 
 ## Build (Linux x86_64)
 
@@ -63,7 +63,7 @@ Requirements: JDK 17+ (`javac`), `gcc`, `libcurl-dev`, `xz-utils`, `unzip`, `cur
 ```bash
 bash scripts/setup-toolchain.sh      # downloads build-tools r34, android-34, NDK r27c, QuickJS 2026-06-04 & Maven jars (SHA-256 verified)
 bash scripts/build_duckjs.sh         # builds libduckjs.so (arm64-v8a + armeabi-v7a, -lm, 16KB align)
-bash scripts/build_duckwatch.sh      # stages ../bot/lib/duckai.js, builds & signs out/DuckWatch.apk
+bash scripts/build_duckwatch.sh      # stages ../core/duckai.js, builds & signs out/DuckWatch.apk
 ```
 
 > Note: both Android targets in `scripts/build_duckjs.sh` link `-lm` (QuickJS uses `libm.so`) and pass `-Wl,-z,max-page-size=16384` for 16 KB page-size Android 15+ devices.

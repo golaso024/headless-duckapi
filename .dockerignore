@@ -5,10 +5,10 @@ data
 *.log
 .DS_Store
 duckwatch
-serverless
 test
-examples
-systemd
+deploy/systemd
+deploy/examples
+deploy/docker-compose.yml
 README*.md
 CHANGELOG.md
 LICENSE

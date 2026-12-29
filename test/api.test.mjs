@@ -3,7 +3,7 @@
 import path from 'node:path';
 import assert from 'node:assert/strict';
 
-const { startApiServer, resolveModel, resolveEffort, makeModelCache } = await import('../api.js');
+const { startApiServer, resolveModel, resolveEffort, makeModelCache } = await import('../server/api.js');
 
 // --- fakes --------------------------------------------------------------
 

@@ -10,7 +10,7 @@ mkdirSync(tmp, { recursive: true });
 process.env.DATA_DIR = tmp;
 
 const { db, migrate, sql, eq, gte, lt, and, desc, table, integer, text, index, primaryKey } =
-  await import('../platform/sdk/db.js');
+  await import('../server/platform/sdk/db.js');
 
 // A test schema shaped like the bot's (all modes + composite PK + index).
 const items = table('items', {

@@ -5,14 +5,14 @@ on:
     branches: [main]
     paths:
       - 'duckwatch/**'
-      - 'bot/lib/duckai.js'
+      - 'core/duckai.js'
       - '.github/workflows/duckwatch.yml'
     tags:
       - 'duckwatch-v*'
   pull_request:
     paths:
       - 'duckwatch/**'
-      - 'bot/lib/duckai.js'
+      - 'core/duckai.js'
       - '.github/workflows/duckwatch.yml'
   workflow_dispatch:
 
@@ -65,7 +65,7 @@ jobs:
           DUCKWATCH_KEYSTORE_B64: ${{ secrets.DUCKWATCH_KEYSTORE_B64 }}
         run: |
           bash scripts/build_duckwatch.sh
-          cmp -s build/assets/duckai.js ../bot/lib/duckai.js
+          cmp -s build/assets/duckai.js ../core/duckai.js
 
       - uses: actions/upload-artifact@v4
         with:

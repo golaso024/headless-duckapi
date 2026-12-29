@@ -1,11 +1,13 @@
 services:
   # Telegram bot (default): needs BOT_TOKEN in .env — see .env.example
   headless-duckapi:
-    build: .
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
     image: headless-duckapi:latest
     container_name: headless-duckapi
     restart: unless-stopped
-    env_file: .env
+    env_file: ../.env
     ports:
       - "${PORT:-8080}:8080"
     volumes:
@@ -15,10 +17,12 @@ services:
   #   docker compose --profile api up -d --build headless-duckapi-api
   #   curl http://localhost:8081/v1/models
   headless-duckapi-api:
-    build: .
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
     image: headless-duckapi:latest
     container_name: headless-duckapi-api
-    command: node api.js
+    command: node server/api.js
     restart: unless-stopped
     profiles: ["api"]
     environment:

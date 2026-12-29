@@ -13,19 +13,19 @@
   <a href="LICENSE">MIT</a>
 </p>
 
-> **headless-duckapi** превращает [duck.ai](https://duck.ai) (бесплатные модели DuckDuckGo — без API-ключей и регистрации) в **OpenAI-совместимый API**, **Telegram-бота**, **терминальный CLI** и **APK на ~1.15 MiB для Wear OS / Android**. Внутри — **чисто JavaScript-реализация протокола duck.ai** ([`bot/lib/duckai.js`](bot/lib/duckai.js), ~68 КБ, ноль зависимостей), включая солвер антибот-челленджа в самодельном моке браузера. Никаких ключей OpenAI, никаких GPU и headless-браузеров.
+> **headless-duckapi** превращает [duck.ai](https://duck.ai) (бесплатные модели DuckDuckGo — без API-ключей и регистрации) в **OpenAI-совместимый API**, **Telegram-бота**, **терминальный CLI** и **APK на ~1.15 MiB для Wear OS / Android**. Внутри — **чисто JavaScript-реализация протокола duck.ai** ([`core/duckai.js`](core/duckai.js), ~68 КБ, ноль зависимостей), включая солвер антибот-челленджа в самодельном моке браузера. Никаких ключей OpenAI, никаких GPU и headless-браузеров.
 
 > 📖 **Как это устроено под капотом:** на Хабре вышел разбор [**«Headless-браузер без браузера: 5 408 байт»**](https://habr.com/ru/articles/1097568/) — реверс-инжиниринг антибот-защиты duck.ai, солвер `x-vqd-hash-1` и самописный DOM-эмулятор.
 
 ---
 
-## Четыре интерфейса поверх одного ядра (`bot/lib/duckai.js`)
+## Четыре интерфейса поверх одного ядра (`core/duckai.js`)
 
 | Интерфейс | Точка входа | Нужен Telegram? | Особенности |
 |---|---|---|---|
-| **OpenAI-совместимый API** | `node api.js` | Нет | `/v1/chat/completions`, `/v1/models`, `/v1/audio/speech`, Duo Piper TTS, лимиты по ключам |
-| **Telegram-бот** | `node app.js` | Да (`BOT_TOKEN`) | Живой стриминг, `/img`, фото-vision, веб-поиск, reasoning effort, `/stats`, память в SQLite |
-| **CLI в терминале** | `node cli.js` | Нет | Стриминг, `/duo` (два семейства моделей разом), `/img`, прерывание по `Esc`, очередь, `--proxy` |
+| **OpenAI-совместимый API** | `node server/api.js` | Нет | `/v1/chat/completions`, `/v1/models`, `/v1/audio/speech`, Duo Piper TTS, лимиты по ключам |
+| **Telegram-бот** | `node server/app.js` | Да (`BOT_TOKEN`) | Живой стриминг, `/img`, фото-vision, веб-поиск, reasoning effort, `/stats`, память в SQLite |
+| **CLI в терминале** | `node server/cli.js` | Нет | Стриминг, `/duo` (два семейства моделей разом), `/img`, прерывание по `Esc`, очередь, `--proxy` |
 | **Wear OS и Android** | [`duckwatch/`](duckwatch/README.ru.md) | Нет | Подписанный APK ~1.15 MiB, **QuickJS `2026-06-04`** + **OkHttp HTTP/2** на устройстве, RU/EN, TTS |
 
 ## Что умеет бот
@@ -51,7 +51,7 @@
                  (Bot API, long polling)     (недокументированный HTTP/2 API)
                           │                              │
                  ┌────────▼─────────┐          ┌─────────▼──────────┐
-                 │      app.js      │          │ bot/lib/duckai.js  │
+                 │  server/app.js   │          │ core/duckai.js  │
                  │  цикл polling    │◄────────►│  клиент протокола  │
                  │  + bot/handlers  │          │  солвер челленджа  │
                  ├──────────────────┤          │  (чистый JS, 0 dep)│
@@ -64,8 +64,8 @@
                                        (OpenAI API) (терминал) (QuickJS + OkHttp h2)
 ```
 
-- **`bot/lib/duckai.js`** — единый источник правды для протокола (~68 КБ, ноль зависимостей). Используется в `app.js`, `api.js`, `cli.js` и автоматически копируется в `duckwatch/` при сборке APK.
-- **`platform/sdk/`** — тонкий слой-адаптер: `api` → Bot API по HTTPS (с multipart-загрузкой файлов), `db` → SQLite через встроенный `node:sqlite`, `fetch` → глобальный fetch (HTTP/2 через `bot/lib/duckai.js`).
+- **`core/duckai.js`** — единый источник правды для протокола (~78 КБ, ноль зависимостей). Используется в `app.js`, `api.js`, `cli.js` и автоматически копируется в `duckwatch/` при сборке APK.
+- **`server/platform/sdk/`** — тонкий слой-адаптер: `api` → Bot API по HTTPS (с multipart-загрузкой файлов), `db` → SQLite через встроенный `node:sqlite`, `fetch` → глобальный fetch (HTTP/2 через `core/duckai.js`).
 - **`api.js`** — вход без Telegram: OpenAI-совместимый HTTP-сервер (`/v1/chat/completions`, `/v1/models`, `/v1/audio/speech`, `/health`).
 - **`duckwatch/`** — лёгкий клиент под Wear OS и Android (~175 КБ чистого текста в git; QuickJS `2026-06-04` и jar-библиотеки подтягиваются по SHA-256 на этапе сборки).
 
@@ -74,14 +74,14 @@
 ```bash
 git clone https://github.com/golaso024/headless-duckapi.git && cd headless-duckapi
 cp .env.example .env          # впиши BOT_TOKEN (и/или API_KEY) в .env
-docker compose up -d --build
+docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
 Готовый образ в GHCR (собирается GitHub Actions на `main` и тегах `v*`; `duckwatch/` исключён через `.dockerignore`):
 
 ```bash
 # API-режим без токен-бота:
-docker run -d -p 8081:8080 -e API_KEY=secret ghcr.io/golaso024/headless-duckapi:latest node api.js
+docker run -d -p 8081:8080 -e API_KEY=secret ghcr.io/golaso024/headless-duckapi:latest node server/api.js
 # или Telegram-бот:
 docker run -d -e BOT_TOKEN=123:ABC ghcr.io/golaso024/headless-duckapi:latest
 ```
@@ -94,13 +94,13 @@ Node.js **≥ 22.5** (рекомендуется 24 — SQLite встроена,
 git clone https://github.com/golaso024/headless-duckapi.git && cd headless-duckapi
 npm install
 cp .env.example .env          # впиши токен бота в .env
-node app.js
+node server/app.js
 ```
 
 Как systemd-сервис:
 
 ```bash
-sudo cp systemd/duckai.service /etc/systemd/system/
+sudo cp deploy/systemd/duckai.service /etc/systemd/system/
 # поправь User=/WorkingDirectory=/EnvironmentFile= под свою установку
 sudo systemctl daemon-reload && sudo systemctl enable --now duckai
 journalctl -u duckai -f
@@ -114,12 +114,12 @@ journalctl -u duckai -f
 
 ```bash
 # Docker — только API:
-docker compose --profile api up -d --build headless-duckapi-api
+docker compose -f deploy/docker-compose.yml --profile api up -d --build headless-duckapi-api
 # → http://localhost:8081/v1/chat/completions
 
 # Нативно:
-node api.js                   # или: PORT=8080 API_KEY=secret node api.js
-node api.js models            # вывести живой список моделей и выйти
+node server/api.js                   # или: PORT=8080 API_KEY=secret node server/api.js
+node server/api.js models            # вывести живой список моделей и выйти
 ```
 
 Проверка:
@@ -161,10 +161,10 @@ curl http://localhost:8081/v1/chat/completions \
 Интерактивный чат прямо в терминале — те же модели, стриминг и солвер антибота без Telegram и HTTP-сервера:
 
 ```bash
-node cli.js                       # модель по умолчанию
-node cli.js --model haiku         # старт с другой моделью (алиас или id)
-node cli.js --web                 # включить веб-поиск duck.ai
-node cli.js --proxy socks5://127.0.0.1:40000
+node server/cli.js                       # модель по умолчанию
+node server/cli.js --model haiku         # старт с другой моделью (алиас или id)
+node server/cli.js --web                 # включить веб-поиск duck.ai
+node server/cli.js --proxy socks5://127.0.0.1:40000
 ```
 
 Команды: `/model` (↑/↓ + Enter или `/model 2`), `/web [on|off]`, `/effort`, `/img <prompt>` (сохраняет в `./out`), `/duo <вопрос>`, `/duomodel [id|auto]`, `/reset`, `/help`, `/exit`.
@@ -175,7 +175,7 @@ node cli.js --proxy socks5://127.0.0.1:40000
 
 Лёгкий (~1.15 MiB подписанный APK, **без Gradle и без браузера**) голосовой AI-клиент для Wear OS и Android:
 
-- **`МИК: ЧАСЫ`** — выполняет общее ядро `bot/lib/duckai.js` прямо на устройстве внутри встроенного **QuickJS `2026-06-04`** (`libduckjs.so`, `arm64-v8a` + `armeabi-v7a`, `-lm`, 16-КБ выравнивание ELF, `llvm-strip`) поверх **OkHttp HTTP/2 (ALPN)**.
+- **`МИК: ЧАСЫ`** — выполняет общее ядро `core/duckai.js` прямо на устройстве внутри встроенного **QuickJS `2026-06-04`** (`libduckjs.so`, `arm64-v8a` + `armeabi-v7a`, `-lm`, 16-КБ выравнивание ELF, `llvm-strip`) поверх **OkHttp HTTP/2 (ALPN)**.
 - **`МИК: СЕРВЕР`** — подключается к любому OpenAI-совместимому серверу (`headless-duckapi` `api.js`, Ollama, LM Studio, OpenRouter), включая **Duo Piper TTS** (текст + WAV за 1 HTTP-запрос).
 - **RU / EN интерфейс**, выбор моделей + `FAST`/`THINK`, персистентный кэш, защита от 429, системный TTS + ElevenLabs (24-ч кэш каталога) + Fish Audio + свой Piper URL.
 - **Минимальный вес:** папка `duckwatch/` в git весит **~175 КБ чистого текста** (ноль бинарников) — QuickJS `2026-06-04` и jar с Maven (`okhttp`, `okio`, `jsr305`) скачиваются по SHA-256 через `setup-toolchain.sh`, а Java компилируется стандартным JDK `javac`.
@@ -187,8 +187,8 @@ node cli.js --proxy socks5://127.0.0.1:40000
 duck.ai оценивает запросы по IP, и датацентровые диапазоны быстрее ловят лимиты. `PROXY_URL` заворачивает **весь** трафик к duck.ai через форвард-прокси (`cli.js` через `--proxy`/env, `api.js` через env; трафик Telegram-бота не трогается):
 
 ```bash
-PROXY_URL=http://proxy.example.com:8080 node cli.js   # HTTP(S) CONNECT
-PROXY_URL=socks5://127.0.0.1:40000 node cli.js        # Cloudflare WARP в режиме прокси
+PROXY_URL=http://proxy.example.com:8080 node server/cli.js   # HTTP(S) CONNECT
+PROXY_URL=socks5://127.0.0.1:40000 node server/cli.js        # Cloudflare WARP в режиме прокси
 ```
 
 Fail-closed по дизайну: сбой прокси валит запрос (молчаливого фолбэка на прямое соединение нет), DNS резолвит прокси, креды в логи не пишутся.
@@ -203,7 +203,7 @@ Fail-closed по дизайну: сбой прокси валит запрос (
 | `DATA_DIR` | — | Папка SQLite-хранилища (по умолч. `./data`) |
 | `PERSIST_TOKENS` | — | `1` в `api.js` — кэшировать токены челленджа в `DATA_DIR/duck-api.db` |
 | `STRICT_MODELS` | — | `1` в `api.js` — отключить алиасы, автоподмену моделей и зажим `reasoning_effort` |
-| `API_PORT` | — | Хост-порт контейнера API в `docker-compose.yml` (по умолч. `8081`) |
+| `API_PORT` | — | Хост-порт контейнера API в `deploy/docker-compose.yml` (по умолч. `8081`) |
 | `API_KEY` | — | Bearer-токен для `api.js` (`Authorization: Bearer <API_KEY>` или `x-api-key`). Пусто = открытый сервер |
 | `API_KEYS` | — | Несколько ключей через запятую (`k1,k2`); у каждого свой бакет лимита |
 | `RATE_LIMIT_RPM` | — | Запросов/мин на ключ в `api.js` (по умолч. `30`, `0` выключает; превышение → 429 + `Retry-After`) |
@@ -215,16 +215,16 @@ Fail-closed по дизайну: сбой прокси валит запрос (
 Настройка бота без правки кода через CLI (или любой SQLite-клиент на `data/duck.db`):
 
 ```bash
-node app.js config set img_enabled true      # вкл/выкл /img ('false' выключает)
-node app.js config set img_model gpt-6-luna  # модель картинок (по умолч. gpt-6-luna)
-node app.js config set img_daily_limit 3     # дневная квота /img на пользователя
-node app.js config list                      # что задано
-node app.js setup                            # переприменить описание/команды/аватар
+node server/app.js config set img_enabled true      # вкл/выкл /img ('false' выключает)
+node server/app.js config set img_model gpt-6-luna  # модель картинок (по умолч. gpt-6-luna)
+node server/app.js config set img_daily_limit 3     # дневная квота /img на пользователя
+node server/app.js config list                      # что задано
+node server/app.js setup                            # переприменить описание/команды/аватар
 ```
 
 ## Как устроен протокол duck.ai
 
-[`bot/lib/duckai.js`](bot/lib/duckai.js) (~68 КБ, ноль зависимостей) полностью реализует клиентский протокол:
+[`core/duckai.js`](core/duckai.js) (~78 КБ, ноль зависимостей) полностью реализует клиентский протокол:
 
 1. `GET /duckchat/v1/status` отдаёт `x-vqd-hash-1` — **JS-челлендж (`obfuscator.io`)** в base64.
 2. Челлендж проверяет окружение (парсинг DOM, `NodeList`, `window`, HMAC-пробы). `headless-duckapi` выполняет его в `buildBrowserMock()` — самодельном HTML5-фрагментпарсере с обходом дерева в `querySelector`, классом `NodeList`, `[object Window]` через `Symbol.toStringTag` и SHA-256.

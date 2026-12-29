@@ -8,7 +8,7 @@ Type=simple
 # Adjust paths / user to your install location, e.g. /opt/headless-duckapi:
 WorkingDirectory=/opt/headless-duckapi
 EnvironmentFile=/opt/headless-duckapi/.env
-ExecStart=/usr/bin/node /opt/headless-duckapi/app.js
+ExecStart=/usr/bin/node /opt/headless-duckapi/server/app.js
 Restart=always
 RestartSec=5
 

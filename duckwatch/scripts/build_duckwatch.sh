@@ -7,7 +7,7 @@ cd "$ROOT"
 BTDIR="${BTDIR:-android-14}"
 AJ="${AJ:-android-34-ext11/android.jar}"
 JAVAC="${JAVAC:-javac}"
-DUCKAI_SRC="${DUCKAI_JS:-../bot/lib/duckai.js}"
+DUCKAI_SRC="${DUCKAI_JS:-../core/duckai.js}"
 OUT_APK="${OUT_APK:-out/DuckWatch.apk}"
 
 if [ ! -f "$DUCKAI_SRC" ]; then

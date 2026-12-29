@@ -14,10 +14,10 @@
 //   4. switches the bot to long polling (deleteWebhook first), dispatches
 //      updates to bot/handlers/* — concurrent across chats, serialized per chat
 //
-// CLI:  node app.js            — run the bot
-//       node app.js setup      — apply bot appearance (description, commands,
+// CLI:  node server/app.js            — run the bot
+//       node server/app.js setup      — apply bot appearance (description, commands,
 //                                menu button, avatar) and exit
-//       node app.js config [list|get <k>|set <k> <v>|del <k>]
+//       node server/app.js config [list|get <k>|set <k> <v>|del <k>]
 //                              — manage the config table overrides
 
 import './env.js';
@@ -232,7 +232,7 @@ async function cliConfig(args) {
     return log(row ? (row.key + ' = ' + row.value) : '(not set)');
   }
   if (sub === 'set') {
-    if (args.length < 3) throw new Error('usage: node app.js config set <key> <value>');
+    if (args.length < 3) throw new Error('usage: node server/app.js config set <key> <value>');
     await db.delete(config).where(eq(config.key, args[1])).run();
     await db.insert(config).values({ key: args[1], value: args[2] }).run();
     return log('ok:', args[1], '=', args[2]);
@@ -241,7 +241,7 @@ async function cliConfig(args) {
     await db.delete(config).where(eq(config.key, args[1])).run();
     return log('ok: deleted', args[1]);
   }
-  throw new Error('usage: node app.js config [list|get <k>|set <k> <v>|del <k>]');
+  throw new Error('usage: node server/app.js config [list|get <k>|set <k> <v>|del <k>]');
 }
 
 // ---------------------------------------------------------------------------
@@ -258,7 +258,7 @@ export async function main() {
   const { api } = await import('sdk');
 
   // DB: open + migrate before anything touches the tables.
-  const dataDir = path.resolve(process.env.DATA_DIR || path.join(here, 'data'));
+  const dataDir = path.resolve(process.env.DATA_DIR || path.join(here, '..', 'data'));
   process.env.DATA_DIR = dataDir; // engine reads it lazily — pin the resolved path
   await migrate();
   log('sqlite ready at', path.join(dataDir, 'duck.db'));
@@ -287,7 +287,7 @@ export async function main() {
     log('setup report:', JSON.stringify(report, null, 2));
     return;
   }
-  if (cmd && cmd !== 'run') throw new Error('unknown command: ' + cmd + ' (use: node app.js [setup|config …])');
+  if (cmd && cmd !== 'run') throw new Error('unknown command: ' + cmd + ' (use: node server/app.js [setup|config …])');
 
   // Load update handlers before starting HTTP/polling so incoming events never race.
   const [message, callbackQuery, myChatMember] = await Promise.all([
@@ -306,7 +306,7 @@ export async function main() {
   const { default: settingsEndpoint } = await import('./bot/endpoints/settings.js');
   const server = await startHttpServer({
     port,
-    webDir: path.join(here, 'web'),
+    webDir: path.join(here, '..', 'web'),
     onApi: async (req, res, pathname) => {
       if (pathname !== '/api/settings') return json(res, 404, { ok: false, description: 'unknown endpoint' });
       if (req.method !== 'POST') return json(res, 405, { ok: false, description: 'POST required' });
@@ -338,7 +338,7 @@ export async function main() {
   } catch (e) { /* never set — fine */ }
 
   // First boot on a fresh DB: apply the bot appearance once (description,
-  // commands, menu button, avatar). Same result as `node app.js setup`.
+  // commands, menu button, avatar). Same result as `node server/app.js setup`.
   const { config } = await import('./bot/schema.js');
   const { eq } = await import('sdk/db');
   const flag = await db.select().from(config).where(eq(config.key, 'vps_setup_done')).get();

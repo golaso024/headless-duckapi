@@ -390,7 +390,7 @@ export async function migrate() {
 let eng = null;
 
 function dbFilePath() {
-  const dir = path.resolve(process.env.DATA_DIR || path.join(path.dirname(fileURLCoerce()), 'data'));
+  const dir = path.resolve(process.env.DATA_DIR || path.join(fileURLCoerce(), '..', '..', '..', 'data'));
   fs.mkdirSync(dir, { recursive: true });
   return path.join(dir, 'duck.db');
 }
@@ -421,7 +421,7 @@ async function engine() {
     if (!BS) {
       throw new Error(
         'headless-duckapi needs SQLite: either Node.js >= 22.5 (built-in node:sqlite; on ' +
-        'Node 22.x start with `node --experimental-sqlite app.js`) or the optional ' +
+        'Node 22.x start with `node --experimental-sqlite server/app.js`) or the optional ' +
         'dependency better-sqlite3 installed (npm install better-sqlite3). ' +
         'Original error: ' + e.message,
       );

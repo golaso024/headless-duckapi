@@ -8,13 +8,14 @@
     "node": ">=22.5.0"
   },
   "scripts": {
-    "start": "node app.js",
-    "api": "node api.js",
-    "setup": "node app.js setup",
-    "test": "node test/orm.test.mjs && node test/http.test.mjs && node test/api.test.mjs && node test/image.test.mjs && node test/duckai.test.mjs && node test/store.test.mjs"
+    "start": "node server/app.js",
+    "api": "node server/api.js",
+    "setup": "node server/app.js setup",
+    "test": "node test/orm.test.mjs && node test/http.test.mjs && node test/api.test.mjs && node test/image.test.mjs && node test/duckai.test.mjs && node test/store.test.mjs",
+    "cli": "node server/cli.js"
   },
   "dependencies": {
-    "sdk": "file:platform/sdk"
+    "sdk": "file:server/platform/sdk"
   },
   "optionalDependencies": {
     "better-sqlite3": "^12.2.0"

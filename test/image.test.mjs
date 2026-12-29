@@ -1,7 +1,7 @@
 // test/image.test.mjs — image_url handling, single JPEG->PNG encode, and SSRF guard.
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { imagePartFromUrl } from '../api.js';
+import { imagePartFromUrl } from '../server/api.js';
 
 let passed = 0;
 function ok(name, cond, extra) {

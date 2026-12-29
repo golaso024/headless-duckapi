@@ -2,7 +2,7 @@
 // api.js — OpenAI-compatible HTTP API over the duck.ai protocol.
 //
 // A Telegram-free entrypoint: no BOT_TOKEN, no Bot API. The whole duck.ai
-// client (bot/lib/duckai.js) is standalone, so this file is just a thin HTTP
+// client (core/duckai.js) is standalone, so this file is just a thin HTTP
 // adapter on top of it. Challenge tokens / fe-metadata are cached in process
 // memory by default, or persisted in SQLite (api-store.js -> DATA_DIR/duck-api.db)
 // when DATA_DIR or PERSIST_TOKENS=1 is configured.
@@ -28,8 +28,8 @@
 //         effort clamping — exact upstream ids & efforts only),
 //       DATA_DIR / PERSIST_TOKENS=1 (persist challenge tokens in duck-api.db).
 //
-// CLI:  node api.js            — run the API server
-//       node api.js models     — print the model list and exit
+// CLI:  node server/api.js            — run the API server
+//       node server/api.js models     — print the model list and exit
 
 import './env.js';
 import { createServer } from 'node:http';
@@ -38,9 +38,9 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import * as duckai from './bot/lib/duckai.js';
-import { makeProxiedFetch, redactProxyUrl } from './bot/lib/proxyfetch.js';
-import { sniffImageMime, jpegToPngDataUrl } from './bot/lib/imgconv.js';
+import * as duckai from '../core/duckai.js';
+import { makeProxiedFetch, redactProxyUrl } from '../core/proxyfetch.js';
+import { sniffImageMime, jpegToPngDataUrl } from '../core/imgconv.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -945,7 +945,7 @@ async function main() {
     return;
   }
 
-  if (cmd && cmd !== 'run') throw new Error('unknown command: ' + cmd + ' (use: node api.js [models|run])');
+  if (cmd && cmd !== 'run') throw new Error('unknown command: ' + cmd + ' (use: node server/api.js [models|run])');
 
   const port = parseInt(process.env.PORT || '8080', 10) || 8080;
   let fetchFn;

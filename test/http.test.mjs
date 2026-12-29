@@ -16,7 +16,7 @@ const FAKE_TOKEN = '123456789:TESTTOKEN_abcdefghijklmnopqrst';
 writeFileSync(path.join(tmp, 'web', 'index.html'), '<!doctype html><title>ok</title>');
 writeFileSync(path.join(tmp, 'web', 'avatar.jpg'), Buffer.from([0xFF, 0xD8, 0xFF, 0xD9]));
 
-const { verifyInitData, startHttpServer, pollLoop, drainChats } = await import('../app.js');
+const { verifyInitData, startHttpServer, pollLoop, drainChats } = await import('../server/app.js');
 
 // --- initData verification (canonical Telegram algorithm) ---
 function sign(paramsObj) {
@@ -121,7 +121,7 @@ console.log('  ✓ /api/settings without auth -> {ok:false} envelope');
 {
   const { readFileSync } = await import('node:fs');
   const allowed = new Set(['b', '/b', 'i', '/i', 'code', '/code', 'pre', '/pre', 'a', '/a', 's', '/s', 'u', '/u']);
-  const rel = '../bot/handlers/message.js';
+  const rel = '../server/bot/handlers/message.js';
   const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
   const m = src.match(/const HELP = \[[\s\S]*?\]\.join\('\\n'\);/);
   assert.ok(m, 'HELP constant found in ' + rel);

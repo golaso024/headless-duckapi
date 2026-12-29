@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const envFile = path.join(here, '.env');
+const envFile = path.join(here, '..', '.env');
 
 if (existsSync(envFile)) {
   for (const rawLine of readFileSync(envFile, 'utf8').split(/\r?\n/)) {

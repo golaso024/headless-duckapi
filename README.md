@@ -12,17 +12,17 @@ Streaming answers · GPT / Claude / Mistral / Gemma · image generation · photo
   <a href="LICENSE">MIT</a>
 </p>
 
-> **headless-duckapi** turns [duck.ai](https://duck.ai) (free models from DuckDuckGo — no API key, no account) into an **OpenAI-compatible API**, a **Telegram bot**, a **terminal CLI**, and a **~1.15 MiB Wear OS / Android app**. Inside is a **pure-JavaScript implementation of the duck.ai protocol** ([`bot/lib/duckai.js`](bot/lib/duckai.js), ~68 KB, zero runtime dependencies), including a challenge solver that runs the obfuscated JS inside a hand-built browser mock. No OpenAI keys, no VPS GPU, no headless browser.
+> **headless-duckapi** turns [duck.ai](https://duck.ai) (free models from DuckDuckGo — no API key, no account) into an **OpenAI-compatible API**, a **Telegram bot**, a **terminal CLI**, and a **~1.15 MiB Wear OS / Android app**. Inside is a **pure-JavaScript implementation of the duck.ai protocol** ([`core/duckai.js`](core/duckai.js), ~68 KB, zero runtime dependencies), including a challenge solver that runs the obfuscated JS inside a hand-built browser mock. No OpenAI keys, no VPS GPU, no headless browser.
 
 ---
 
-## Four ways to run the same core (`bot/lib/duckai.js`)
+## Four ways to run the same core (`core/duckai.js`)
 
 | Surface | Entrypoint | Needs Telegram? | Highlights |
 |---|---|---|---|
-| **OpenAI-compatible API** | `node api.js` | No | `/v1/chat/completions`, `/v1/models`, `/v1/audio/speech`, Duo Piper TTS, per-key rate limits |
-| **Telegram bot** | `node app.js` | Yes (`BOT_TOKEN`) | Live streaming edits, `/img`, photo vision, web search, reasoning effort, `/stats`, SQLite memory |
-| **Terminal CLI** | `node cli.js` | No | Streaming chat, `/duo` two-model comparison, `/img`, `Esc` interrupt, queued prompts, `--proxy` |
+| **OpenAI-compatible API** | `node server/api.js` | No | `/v1/chat/completions`, `/v1/models`, `/v1/audio/speech`, Duo Piper TTS, per-key rate limits |
+| **Telegram bot** | `node server/app.js` | Yes (`BOT_TOKEN`) | Live streaming edits, `/img`, photo vision, web search, reasoning effort, `/stats`, SQLite memory |
+| **Terminal CLI** | `node server/cli.js` | No | Streaming chat, `/duo` two-model comparison, `/img`, `Esc` interrupt, queued prompts, `--proxy` |
 | **Wear OS & Android** | [`duckwatch/`](duckwatch/README.md) | No | ~1.15 MiB signed APK, on-device **QuickJS `2026-06-04`** + **OkHttp HTTP/2**, RU/EN UI, TTS |
 
 ## What the bot gives you
@@ -48,7 +48,7 @@ Streaming answers · GPT / Claude / Mistral / Gemma · image generation · photo
                  (Bot API, long polling)       (undocumented HTTP/2 API)
                           │                              │
                  ┌────────▼─────────┐          ┌─────────▼──────────┐
-                 │      app.js      │          │ bot/lib/duckai.js  │
+                 │  server/app.js   │          │ core/duckai.js  │
                  │  polling loop    │◄────────►│  protocol client   │
                  │  + bot/handlers  │          │  challenge solver  │
                  ├──────────────────┤          │  (pure JS, 0 deps) │
@@ -61,8 +61,8 @@ Streaming answers · GPT / Claude / Mistral / Gemma · image generation · photo
                                        (OpenAI API) (terminal) (QuickJS + OkHttp h2)
 ```
 
-- **`bot/lib/duckai.js`** — single source of truth for the protocol (~68 KB, zero dependencies). Shared by `app.js`, `api.js`, `cli.js`, and staged automatically into `duckwatch/` at APK build time.
-- **`platform/sdk/`** — thin adapter layer: `api` → Bot API over HTTPS (with multipart uploads), `db` → SQLite via built-in `node:sqlite`, `fetch` → global fetch (HTTP/2 via `bot/lib/duckai.js`).
+- **`core/duckai.js`** — single source of truth for the protocol (~78 KB, zero dependencies). Shared by `app.js`, `api.js`, `cli.js`, and staged automatically into `duckwatch/` at APK build time.
+- **`server/platform/sdk/`** — thin adapter layer: `api` → Bot API over HTTPS (with multipart uploads), `db` → SQLite via built-in `node:sqlite`, `fetch` → global fetch (HTTP/2 via `core/duckai.js`).
 - **`api.js`** — Telegram-free OpenAI-compatible HTTP server (`/v1/chat/completions`, `/v1/models`, `/v1/audio/speech`, `/health`).
 - **`duckwatch/`** — standalone Wear OS & Android client (~175 KB of pure text in git; QuickJS `2026-06-04` and Maven jars are fetched with pinned SHA-256 during build).
 
@@ -71,14 +71,14 @@ Streaming answers · GPT / Claude / Mistral / Gemma · image generation · photo
 ```bash
 git clone https://github.com/golaso024/headless-duckapi.git && cd headless-duckapi
 cp .env.example .env          # put BOT_TOKEN (and/or API_KEY) into .env
-docker compose up -d --build
+docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
 Prebuilt image (published to GHCR on `main` / `v*` tags; `duckwatch/` is excluded via `.dockerignore`):
 
 ```bash
 # API mode (no Telegram token):
-docker run -d -p 8081:8080 -e API_KEY=secret ghcr.io/golaso024/headless-duckapi:latest node api.js
+docker run -d -p 8081:8080 -e API_KEY=secret ghcr.io/golaso024/headless-duckapi:latest node server/api.js
 # or the Telegram bot:
 docker run -d -e BOT_TOKEN=123:ABC ghcr.io/golaso024/headless-duckapi:latest
 ```
@@ -91,13 +91,13 @@ Node.js **≥ 22.5** (24 recommended — SQLite is built in, so `npm install` pu
 git clone https://github.com/golaso024/headless-duckapi.git && cd headless-duckapi
 npm install
 cp .env.example .env          # put your bot token into .env
-node app.js
+node server/app.js
 ```
 
 To run as a systemd service:
 
 ```bash
-sudo cp systemd/duckai.service /etc/systemd/system/
+sudo cp deploy/systemd/duckai.service /etc/systemd/system/
 # edit User=/WorkingDirectory=/EnvironmentFile= paths inside to match your install
 sudo systemctl daemon-reload && sudo systemctl enable --now duckai
 journalctl -u duckai -f
@@ -111,12 +111,12 @@ No `BOT_TOKEN`, no `.env`, no required DB (challenge tokens are cached in memory
 
 ```bash
 # Docker — API only:
-docker compose --profile api up -d --build headless-duckapi-api
+docker compose -f deploy/docker-compose.yml --profile api up -d --build headless-duckapi-api
 # → http://localhost:8081/v1/chat/completions
 
 # Native:
-node api.js                   # or: PORT=8080 API_KEY=secret node api.js
-node api.js models            # print the live model list and exit
+node server/api.js                   # or: PORT=8080 API_KEY=secret node server/api.js
+node server/api.js models            # print the live model list and exit
 ```
 
 Try it:
@@ -158,10 +158,10 @@ Auth & scaling: set `API_KEY` (or comma-separated `API_KEYS=k1,k2,k3` for per-ke
 Interactive chat in your terminal — same models, streaming, and solver, no Telegram or HTTP server:
 
 ```bash
-node cli.js                       # default model
-node cli.js --model haiku         # start with another model (alias or id)
-node cli.js --web                 # enable duck.ai WebSearch
-node cli.js --proxy socks5://127.0.0.1:40000
+node server/cli.js                       # default model
+node server/cli.js --model haiku         # start with another model (alias or id)
+node server/cli.js --web                 # enable duck.ai WebSearch
+node server/cli.js --proxy socks5://127.0.0.1:40000
 ```
 
 Commands: `/model` (↑/↓ + Enter, or `/model 2`), `/web [on|off]`, `/effort`, `/img <prompt>` (saves to `./out`), `/duo <question>`, `/duomodel [id|auto]`, `/reset`, `/help`, `/exit`.
@@ -172,7 +172,7 @@ Extras: `Esc` interrupts the current answer (keeping partial output), typed line
 
 A lightweight (~1.15 MiB signed APK, **no Gradle / no browser**) voice AI client for Wear OS and Android:
 
-- **`MIC: LOCAL`** — runs the shared `bot/lib/duckai.js` core on-device inside embedded **QuickJS `2026-06-04`** (`libduckjs.so`, `arm64-v8a` + `armeabi-v7a`, `-lm`, 16 KB ELF page alignment, `llvm-strip`) over **OkHttp HTTP/2 (ALPN)**.
+- **`MIC: LOCAL`** — runs the shared `core/duckai.js` core on-device inside embedded **QuickJS `2026-06-04`** (`libduckjs.so`, `arm64-v8a` + `armeabi-v7a`, `-lm`, 16 KB ELF page alignment, `llvm-strip`) over **OkHttp HTTP/2 (ALPN)**.
 - **`MIC: SERVER`** — connects to any OpenAI-compatible server (`headless-duckapi` `api.js`, Ollama, LM Studio, OpenRouter), with optional **Duo Piper TTS** (chat + WAV in 1 HTTP round-trip).
 - **RU / EN UI**, model switcher + `FAST`/`THINK`, persistent cache, 429 guard, system TTS + ElevenLabs (24h catalog cache) + Fish Audio + custom Piper URL.
 - **Slim repo footprint:** `duckwatch/` in git is **~175 KB of pure text** (zero binaries) — QuickJS `2026-06-04` and Maven jars (`okhttp`, `okio`, `jsr305`) are fetched with pinned SHA-256 by `setup-toolchain.sh`, and Java compiles with standard JDK `javac`.
@@ -184,8 +184,8 @@ Download the latest build from **[Releases (`duckwatch-v0.14`)](https://github.c
 duck.ai judges traffic by IP, and datacenter ranges hit limits fastest. `PROXY_URL` routes **every** duck.ai request through a forward proxy (in `cli.js` via `--proxy`/env and `api.js` via env; Telegram traffic is untouched):
 
 ```bash
-PROXY_URL=http://proxy.example.com:8080 node cli.js   # HTTP(S) CONNECT
-PROXY_URL=socks5://127.0.0.1:40000 node cli.js        # Cloudflare WARP proxy mode
+PROXY_URL=http://proxy.example.com:8080 node server/cli.js   # HTTP(S) CONNECT
+PROXY_URL=socks5://127.0.0.1:40000 node server/cli.js        # Cloudflare WARP proxy mode
 ```
 
 Fail-closed by design: proxy failure fails the request (no silent direct fallback), DNS resolves through the proxy, and proxy credentials are never logged.
@@ -200,7 +200,7 @@ Fail-closed by design: proxy failure fails the request (no silent direct fallbac
 | `DATA_DIR` | — | SQLite storage directory (default `./data`) |
 | `PERSIST_TOKENS` | — | Set `1` in `api.js` to persist challenge tokens in `DATA_DIR/duck-api.db` |
 | `STRICT_MODELS` | — | Set `1` in `api.js` to disable stale model aliases, restricted-model swaps, and effort clamping |
-| `API_PORT` | — | Host port for the API container in `docker-compose.yml` (default `8081`) |
+| `API_PORT` | — | Host port for the API container in `deploy/docker-compose.yml` (default `8081`) |
 | `API_KEY` | — | Bearer token for `api.js` (`Authorization: Bearer <API_KEY>` or `x-api-key`). Empty = open server |
 | `API_KEYS` | — | Comma-separated bearer keys (`k1,k2`); each gets its own rate-limit bucket |
 | `RATE_LIMIT_RPM` | — | Per-key requests/min for `api.js` (default `30`, `0` disables; overflow → 429 + `Retry-After`) |
@@ -212,16 +212,16 @@ Fail-closed by design: proxy failure fails the request (no silent direct fallbac
 Change bot settings live via CLI (or any SQLite client on `data/duck.db`):
 
 ```bash
-node app.js config set img_enabled true      # /img on/off ('false' disables it)
-node app.js config set img_model gpt-6-luna  # image model (default gpt-6-luna)
-node app.js config set img_daily_limit 3     # per-user daily /img quota
-node app.js config list                      # inspect current config
-node app.js setup                            # re-apply description/commands/avatar
+node server/app.js config set img_enabled true      # /img on/off ('false' disables it)
+node server/app.js config set img_model gpt-6-luna  # image model (default gpt-6-luna)
+node server/app.js config set img_daily_limit 3     # per-user daily /img quota
+node server/app.js config list                      # inspect current config
+node server/app.js setup                            # re-apply description/commands/avatar
 ```
 
 ## How the duck.ai protocol works
 
-[`bot/lib/duckai.js`](bot/lib/duckai.js) (~68 KB, zero dependencies) implements the client end-to-end:
+[`core/duckai.js`](core/duckai.js) (~78 KB, zero dependencies) implements the client end-to-end:
 
 1. `GET /duckchat/v1/status` returns `x-vqd-hash-1`: a base64-encoded **obfuscator.io JS challenge**.
 2. The challenge fingerprints the runtime (DOM parsing, `NodeList`, `window`, HMAC probes). `headless-duckapi` executes it inside `buildBrowserMock()` — a hand-built HTML5 fragment parser, tree-walking `querySelector`, `NodeList`, `[object Window]` via `Symbol.toStringTag`, and SHA-256 hashing.

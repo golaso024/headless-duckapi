@@ -1,7 +1,7 @@
-// test/duckai.test.mjs — unit tests for bot/lib/duckai.js
+// test/duckai.test.mjs — unit tests for core/duckai.js
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import * as duckai from '../bot/lib/duckai.js';
+import * as duckai from '../core/duckai.js';
 
 let passed = 0;
 function ok(name) {
@@ -62,7 +62,7 @@ const silentLogger = { log() {}, warn() {}, error() {} };
   assert.equal(res.fallback, false, 'challenge must not fall back');
   const decoded = JSON.parse(Buffer.from(res.token, 'base64').toString('utf8'));
   assert.equal(decoded.client_hashes.length, 4);
-  assert.equal(decoded.client_hashes[1], createHash('sha256').update('true').digest('base64'));
+  assert.equal(decoded.client_hashes[1], createHash('sha256').update('false').digest('base64'));
   assert.equal(decoded.client_hashes[2], createHash('sha256').update('ok').digest('base64'));
   assert.equal(decoded.client_hashes[3], createHash('sha256').update('2').digest('base64'));
   ok('solveChallenge: !function(){return this}(), innerHTML+#id, new TextEncoder()');
@@ -253,6 +253,92 @@ const silentLogger = { log() {}, warn() {}, error() {} };
   assert.equal(hits418, 2, '418 must refresh token and retry');
 
   ok('single-flight, AbortError no-retry, 429 fail-fast + retryAfter, 418 refresh');
+}
+
+// --- v3 hardening: b64 LUT, strict UTF-8, byteOffset, null-proto, 418/429 split, cooldown ---
+{
+  // b64ToBytes LUT round-trip & whitespace
+  const sample = Buffer.from('Привет, мир! 🦆');
+  const b64 = sample.toString('base64');
+  assert.deepEqual(Buffer.from(duckai.b64ToBytes(b64)), sample);
+  assert.equal(duckai.bytesToBase64(duckai.b64ToBytes(b64)), b64);
+  assert.equal(Buffer.from(duckai.b64ToBytes('SGVs\nbG8=')).toString('utf8'), 'Hello');
+
+  // Strict UTF-8 rejects overlong, surrogates, >U+10FFFF
+  const dec = duckai.createChunkDecoder({ pureJs: true });
+  const bad = Buffer.from([0x80, 0xc0, 0xaf, 0xed, 0xa0, 0x80, 0xf4, 0x90, 0x80, 0x80, 0x61]);
+  const badOut = dec.push(bad) + dec.flush();
+  assert.ok(badOut.endsWith('a') && badOut.includes('\ufffd') && !badOut.includes('/'));
+
+  // ArrayBuffer.isView slice safety + Object.create(null) + <!DOCTYPE> + escaping + compound matches
+  const { params } = duckai.buildBrowserMock('TestUA');
+  const { window: win, document: doc } = params;
+  const pool = Buffer.from('XXXXПриветYYYY', 'utf8');
+  const slice = pool.subarray(4, 4 + Buffer.byteLength('Привет', 'utf8'));
+  assert.equal(new params.TextDecoder().decode(slice), 'Привет');
+  const dig = await params.crypto.subtle.digest('SHA-256', slice);
+  assert.equal(Buffer.from(dig).toString('hex'), createHash('sha256').update('Привет').digest('hex'));
+  assert.equal(win.localStorage.getItem('toString'), null);
+  const el = doc.createElement('div');
+  assert.equal(win.getComputedStyle(el).getPropertyValue('constructor'), '');
+  el.innerHTML = '<!DOCTYPE html><div class="foo bar" id="bar">a &lt; b</div>';
+  assert.equal(el.children.length, 1);
+  assert.equal(el.querySelector('div.foo#bar'), el.children[0]);
+  assert.equal(el.children[0].innerHTML, 'a &lt; b');
+  const t = doc.createElement('span');
+  t.textContent = '<b>x & y</b>';
+  assert.equal(t.innerHTML, '&lt;b&gt;x &amp; y&lt;/b&gt;');
+
+  // extractStackOffsets (near vs distant Promise.race)
+  const url = 'https://duck.ai/dist/duckai-dist/entry.duckai.abc.js';
+  const far = 'l1\nstack:f(new Error) new Error("jsa_evaluation_timeout")' + 'x'.repeat(600) + 'await Promise.race(b)\n';
+  const c2i = 'stack:f(new Error) new Error("jsa_evaluation_timeout")'.indexOf('new Error("jsa_evaluation_timeout")');
+  assert.ok(duckai.extractStackOffsets(far, url).endsWith(':' + (c2i + 47)));
+
+  // getFeMeta propagates 429/451 instead of returning stale cache
+  const staleStore = { get: async () => JSON.stringify({ v: { feVersion: 'old', stack: 'old', entry: null }, ts: 1 }), set: async () => {} };
+  await assert.rejects(
+    () => duckai.getFeMeta(async () => new Response('', { status: 429, headers: { 'retry-after': '12' } }), { store: staleStore, logger: silentLogger }),
+    (e) => e.status === 429 && e.retryAfter === 12
+  );
+
+  // ERR_BN_LIMIT fails fast + activates cooldown; 418 on /status fails fast
+  const ch = Buffer.from('(() => ({ client_hashes: ["a"], meta: {} }))()').toString('base64');
+  let bnHits = 0;
+  const bnFetch = async (u) => {
+    if (String(u) === 'https://duck.ai/') return new Response('<html data-version-tag="1" data-version-sha="a"></html>', { status: 200 });
+    if (String(u).endsWith('/status')) return new Response('', { status: 200, headers: { 'x-vqd-hash-1': ch } });
+    bnHits++;
+    return new Response('{"type":"ERR_BN_LIMIT"}', { status: 418 });
+  };
+  const be1 = await duckai.chat({ model: 'gpt-6-luna', messages: [{ role: 'user', content: 'hi' }], fetchFn: bnFetch, logger: silentLogger }).catch((e) => e);
+  assert.equal(be1.status, 418);
+  assert.equal(bnHits, 1);
+  const be2 = await duckai.chat({ model: 'gpt-6-luna', messages: [{ role: 'user', content: 'hi' }], fetchFn: bnFetch, logger: silentLogger }).catch((e) => e);
+  assert.equal(be2.cooldown, true);
+  assert.equal(bnHits, 1);
+  duckai.resetCooldown(bnFetch);
+
+  // Inflight AbortSignal isolation
+  let releaseStatus;
+  const isoFetch = async (u) => {
+    if (String(u).endsWith('/status')) {
+      return new Promise((resolve) => {
+        releaseStatus = () => resolve(new Response('', { status: 200, headers: { 'x-vqd-hash-1': ch } }));
+      });
+    }
+    return new Response('data: {"message":"OK"}\n\ndata: [DONE]\n\n', { status: 200 });
+  };
+  const acIso = new AbortController();
+  const p1 = duckai.getToken(isoFetch, { signal: acIso.signal, logger: silentLogger });
+  const p2 = duckai.getToken(isoFetch, { logger: silentLogger });
+  acIso.abort();
+  await assert.rejects(() => p1, (e) => e.name === 'AbortError');
+  await new Promise((r) => setTimeout(r, 5));
+  releaseStatus();
+  assert.ok((await p2).length > 10);
+
+  ok('v3 hardening: b64 LUT, strict UTF-8, byteOffset, null-proto, DOCTYPE, stack guard, 418/429 cooldown, inflight abort isolation');
 }
 
 console.log('duckai.test.mjs: %d checks passed', passed);

@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.5.0 (2026-12-29) — Monorepo Layout & `core/duckai.js` v3 Hardening
+
+### Repository Structure (breaking for existing `git pull` / `systemd` paths)
+- `core/`: shared single-source protocol core & media codecs (`duckai.js`, `proxyfetch.js`, `imgconv.js`, `jpegdec.js`, `pakodef.js`).
+- `server/`: entrypoints (`api.js`, `app.js`, `cli.js`, `api-store.js`, `env.js`), `bot/`, and `platform/sdk/`.
+- `deploy/`: `Dockerfile`, `docker-compose.yml`, `systemd/duckai.service`, `examples/Caddyfile`.
+- `duckwatch/`: clean Wear OS / Android client (`v0.15`, no experimental assets), staging `../core/duckai.js`.
+- Migration: use `node server/api.js`, `node server/app.js`, `node server/cli.js`, and `docker compose -f deploy/docker-compose.yml`. Pre-built `ghcr.io` images keep working after pull.
+
+### Protocol Core (`core/duckai.js`)
+- **418/429 hardening:** `getFeMeta()` no longer swallows `429`/`451`/`418` into stale cache; `418 ERR_BN_LIMIT` / `ERR_RATE_LIMIT` / long `Retry-After` fail fast without wiping `fe_meta`; `ERR_CHALLENGE` refreshes at most once; `418` on `/status` added to `noRetry`; added per-`fetchFn` cooldown (`resetCooldown`).
+- **HTTP/2 transport:** fixed `headWaiter` early error/close rejection, cleared `headTimer`, raised `h2session` idle timeout to 60s, handled `'goaway'`/`'close'`, added backpressure (`req.pause()`/`req.resume()`), fixed mid-stream error propagation (`waiter = { resolve, reject }`), cached `body.readableStream`, added `body.getReader()`, detached abort listeners, and stopped downgrading `/duckchat/v1/chat` to HTTP/1.1 on H2 failure.
+- **Parser, codecs & DOM mock:** fixed `normalizeChallengeSource` unbalanced-paren and `!` negation bugs; single-pass `B64_LUT` `b64ToBytes`; unified strict streaming UTF-8 decoder; `Uint32Array` SHA-256 schedule & `Uint8Array` `utf8Bytes`; `O(N)` SSE line cursor with `getReader()` fallback; `ArrayBuffer.isView` slice safety; `Object.create(null)` maps; `Element.prototype` accessors with versioned `_childrenView` cache; `<!DOCTYPE>` skip; `</br/>` & orphan `</p>` fixes; monotonic `performance.now()`; microtask `setTimeout`; removed dead `contentDoc`/`contentWin` mock code.
+- **Caching & signals:** skipped ~3 MB bundle re-download when `entry` URL hash is unchanged (`accept: '*/*'`); `extractStackOffsets()` uses `indexOf`/`slice` with distance guard; prevented caching `fallback: true` tokens; isolated `inflight` `AbortSignal` via `raceWithSignal`; `forceBundle: true` bypasses normal inflight; accurate `duck_token_reused` metric; `400` effort downgrade `high -> medium -> low -> none` without eating retry budget; hoisted `JSON.stringify(body)`.
+- **Tests:** updated `test/duckai.test.mjs` expectation for `!function(){return this}()` (real browser `false`) and added unit tests covering the v3 hardening fixes.
+
 ## v1.4.3
 
 ### Telegram bot / Mini App: use the engine's own HTTP/2 transport

@@ -11,7 +11,7 @@
 ## Два режима работы
 
 1. **`МИК: ЧАСЫ` (локально, без сервера и API-ключей)**
-   - Используется общее ядро [`../bot/lib/duckai.js`](../bot/lib/duckai.js), выполняемое прямо на устройстве внутри встроенного **QuickJS `2026-06-04`** (`libduckjs.so`).
+   - Используется общее ядро [`../core/duckai.js`](../core/duckai.js), выполняемое прямо на устройстве внутри встроенного **QuickJS `2026-06-04`** (`libduckjs.so`).
    - Все сетевые вызовы идут через **OkHttp (HTTP/2 ALPN)** — обязательное требование `duck.ai` (HTTP/1.1 получает `418 ERR_BN_LIMIT`).
    - Персистентный кэш метаданных и токена в `SharedPreferences` (экономит ОЗУ, трафик и избегает лишних запросов — на тёплом кэше улетает **1 запрос вместо 4**).
    - Умная пауза при `HTTP 429` (`Retry-After` / экспоненциальный откат), fail-fast на `401/403/404/429/451`, мягкий интервал 3 с между запросами и авто-откат без истории при `HTTP 400`.
@@ -54,7 +54,7 @@ src/com/golaso/duckwatch/
 scripts/                         build_duckjs.sh, build_duckwatch.sh, setup-toolchain.sh
 ```
 
-> И `quickjs-2026-06-04/` (минимальный набор исходников), и `jars/` (`okhttp-3.14.9.jar`, `okio-1.17.6.jar`, `jsr305-3.0.2.jar`) скачиваются с проверкой SHA-256 через `scripts/setup-toolchain.sh`; `duckai.js` копируется из `../bot/lib/duckai.js` в `build/assets/duckai.js` при сборке.
+> И `quickjs-2026-06-04/` (минимальный набор исходников), и `jars/` (`okhttp-3.14.9.jar`, `okio-1.17.6.jar`, `jsr305-3.0.2.jar`) скачиваются с проверкой SHA-256 через `scripts/setup-toolchain.sh`; `duckai.js` копируется из `../core/duckai.js` в `build/assets/duckai.js` при сборке.
 
 ## Сборка (Linux x86_64)
 
@@ -63,7 +63,7 @@ scripts/                         build_duckjs.sh, build_duckwatch.sh, setup-tool
 ```bash
 bash scripts/setup-toolchain.sh      # скачивает build-tools r34, android-34, NDK r27c, QuickJS 2026-06-04 и jar с Maven (SHA-256)
 bash scripts/build_duckjs.sh         # собирает libduckjs.so (arm64-v8a + armeabi-v7a, -lm, 16-КБ align)
-bash scripts/build_duckwatch.sh      # копирует ../bot/lib/duckai.js, собирает и подписывает out/DuckWatch.apk
+bash scripts/build_duckwatch.sh      # копирует ../core/duckai.js, собирает и подписывает out/DuckWatch.apk
 ```
 
 > Важно: обе Android-сборки в `scripts/build_duckjs.sh` используют `-lm` (QuickJS требует `libm.so`) и `-Wl,-z,max-page-size=16384` (поддержка устройств с 16-КБ страницами памяти Android 15+).

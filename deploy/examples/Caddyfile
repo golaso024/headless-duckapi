@@ -1,4 +1,4 @@
-# Example Caddyfile — automatic HTTPS reverse proxy for api.js
+# Example Caddyfile — automatic HTTPS reverse proxy for server/api.js
 # (recommended when connecting DuckWatch MIC: SERVER or OpenAI clients remotely).
 #
 #   1. Point an A/AAAA DNS record of your domain at the VPS.

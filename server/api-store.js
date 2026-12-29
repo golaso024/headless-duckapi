@@ -48,7 +48,7 @@ async function openSqlite(file) {
 }
 
 export async function openApiStore(dataDir) {
-  const dir = path.resolve(dataDir || process.env.DATA_DIR || path.join(here, 'data'));
+  const dir = path.resolve(dataDir || process.env.DATA_DIR || path.join(here, '..', 'data'));
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'duck-api.db');
   const db = await openSqlite(file);

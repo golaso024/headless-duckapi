@@ -5,8 +5,8 @@
 import { api, db, InputFile } from 'sdk';
 import { eq, desc, and, lt } from 'sdk/db';
 import { chats, messages, config, statsDaily } from '../schema.js';
-import { chat as duckChat, bytesToBase64, b64ToBytes } from '../lib/duckai.js';
-import { sniffImageMime, jpegToPngDataUrl } from '../lib/imgconv.js';
+import { chat as duckChat, bytesToBase64, b64ToBytes } from '../../../core/duckai.js';
+import { sniffImageMime, jpegToPngDataUrl } from '../../../core/imgconv.js';
 import { StreamReply, escHtml, friendlyError, mainKeyboard, cleanText } from '../lib/reply.js';
 import {
   getChatRow, listModels, modelName, effortInline, modelsInline, renderSettings,

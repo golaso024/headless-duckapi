@@ -10,8 +10,8 @@
 
 import http from 'node:http';
 import net from 'node:net';
-import { makeProxiedFetch } from '../bot/lib/proxyfetch.js';
-import { getFeVersion, chat as duckChat } from '../bot/lib/duckai.js';
+import { makeProxiedFetch } from '../core/proxyfetch.js';
+import { getFeVersion, chat as duckChat } from '../core/duckai.js';
 
 const mode = process.argv[2] || '';
 

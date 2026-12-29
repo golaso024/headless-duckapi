@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // cli.js — interactive terminal chat over the duck.ai protocol engine.
 //
-// The third face of headless-duckapi: the same bot/lib/duckai.js engine as
+// The third face of headless-duckapi: the same core/duckai.js engine as
 // app.js (Telegram) and api.js (HTTP), but straight in your terminal.
 // Zero dependencies beyond the engine itself.
 //
-//   node cli.js                    — chat with the default model
-//   node cli.js --model <id|part>  — start with another model
-//   node cli.js --web              — start with duck.ai WebSearch on
+//   node server/cli.js                    — chat with the default model
+//   node server/cli.js --model <id|part>  — start with another model
+//   node server/cli.js --web              — start with duck.ai WebSearch on
 //
 // Session commands:
 //   /model [id|part]   show the live model list or switch models
@@ -24,8 +24,8 @@ import { createInterface, emitKeypressEvents } from 'node:readline';
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import * as duckai from './bot/lib/duckai.js';
-import { makeProxiedFetch, redactProxyUrl } from './bot/lib/proxyfetch.js';
+import * as duckai from '../core/duckai.js';
+import { makeProxiedFetch, redactProxyUrl } from '../core/proxyfetch.js';
 
 const HISTORY_LIMIT = 12;
 
@@ -672,7 +672,7 @@ function parseArgs() {
     else if (argv[i] === '--web') { state.web = true; }
     else if (argv[i] === '--proxy' && argv[i + 1]) { state.proxyUrl = argv[++i]; }
     else if (argv[i] === '--help' || argv[i] === '-h') {
-      console.log('usage: node cli.js [--model <id|part>] [--web] [--proxy <http|socks5 url>]');
+      console.log('usage: node server/cli.js [--model <id|part>] [--web] [--proxy <http|socks5 url>]');
       process.exit(0);
     }
   }
