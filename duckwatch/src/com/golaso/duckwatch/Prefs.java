@@ -291,4 +291,26 @@ final class Prefs {
           .remove("tts_model")
           .apply();
     }
+
+    // ===== OTA-обновление ядра duckai.js (по умолчанию ВЫКЛ / opt-in) =====
+
+    static boolean isCoreAutoUpdateEnabled() {
+        SharedPreferences sp = get();
+        return sp != null && sp.getBoolean("core_auto_update", false);
+    }
+
+    static void setCoreAutoUpdateEnabled(boolean enabled) {
+        SharedPreferences sp = get();
+        if (sp != null) sp.edit().putBoolean("core_auto_update", enabled).apply();
+    }
+
+    static long getCoreLastCheckMs() {
+        SharedPreferences sp = get();
+        return sp != null ? sp.getLong("core_last_check_ms", 0L) : 0L;
+    }
+
+    static void setCoreLastCheckMs(long ts) {
+        SharedPreferences sp = get();
+        if (sp != null) sp.edit().putLong("core_last_check_ms", ts).apply();
+    }
 }

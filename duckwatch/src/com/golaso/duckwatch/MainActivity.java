@@ -50,10 +50,10 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 
 /**
- * DuckWatch v9 — клиент headless-duckapi для Wear OS и Android.
+ * DuckWatch v16 — клиент headless-duckapi для Wear OS и Android.
  * Без захардкоженных ключей и URL: любой OpenAI-совместимый сервер в настройках,
- * локальное ядро QuickJS + duckai.js, M3 Expressive UI, системный и внешний TTS
- * (ElevenLabs / Fish Audio / Piper / Custom URL).
+ * локальное ядро QuickJS + duckai.js (с опциональным подписанным OTA-обновлением),
+ * M3 Expressive UI, системный и внешний TTS (ElevenLabs / Fish Audio / Piper / Custom URL).
  */
 public class MainActivity extends Activity {
 
@@ -147,12 +147,27 @@ public class MainActivity extends Activity {
             @Override public void onError(String message) { /* тихо остаёмся на кэше */ }
         });
 
+        // Опциональная тихая автопроверка ядра duckai.js (ВЫКЛ по умолчанию — только если включено в ⚙).
+        if (CoreUpdater.shouldAutoCheck(getApplicationContext())) {
+            CoreUpdater.checkAsync(getApplicationContext(), false, new CoreUpdater.CheckCallback() {
+                @Override public void onUpdateAvailable(CoreUpdater.UpdateInfo info) {
+                    runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed()) {
+                            showCoreUpdateDialog(info, null);
+                        }
+                    });
+                }
+                @Override public void onUpToDate(String activeSha8, boolean isOta) { }
+                @Override public void onError(String message) { }
+            });
+        }
+
         boolean compact = isCompactScreen();
         append(compact
-            ? "DuckWatch v15.\n\n"
+            ? "DuckWatch v16.\n\n"
             : L.t(
-                "DuckWatch v15.\nЛокально = ядро на устройстве (QuickJS 2026-06-04).\nСервер = любой OpenAI-совместимый API (кнопка ⚙).\n\n",
-                "DuckWatch v15.\nLocal = on-device core (QuickJS 2026-06-04).\nServer = any OpenAI-compatible API (⚙ button).\n\n"));
+                "DuckWatch v16.\nЛокально = ядро на устройстве (QuickJS 2026-06-04).\nСервер = любой OpenAI-совместимый API (кнопка ⚙).\n\n",
+                "DuckWatch v16.\nLocal = on-device core (QuickJS 2026-06-04).\nServer = any OpenAI-compatible API (⚙ button).\n\n"));
         if (libError != null) {
             append(L.t("[ошибка загрузки ядра: ", "[core load error: ") + libError + "]\n\n");
             setStatus(L.t("Локальный режим недоступен.", "Local mode unavailable."));
@@ -797,6 +812,99 @@ public class MainActivity extends Activity {
                 .show();
         });
 
+        // --- Ядро duckai.js (OTA, выключено по умолчанию) ---
+        box.addView(sectionLabel(L.t("Ядро duckai.js (OTA)", "duckai.js Core (OTA)")));
+        final boolean[] curCoreAuto = {Prefs.isCoreAutoUpdateEnabled()};
+        final TextView coreInfoTv = new TextView(this);
+        coreInfoTv.setTextColor(COL_TEXT_SEC);
+        coreInfoTv.setTextSize(11.5f);
+        coreInfoTv.setText(CoreUpdater.getActiveStatusLabel(this));
+        coreInfoTv.setPadding(0, 0, 0, dp(4));
+        box.addView(coreInfoTv);
+
+        final Button coreAutoBtn = pillButton("", COL_SURFACE, COL_TEXT_SEC, 12, false);
+        final Runnable refreshCoreAutoBtn = () -> {
+            if (curCoreAuto[0]) {
+                coreAutoBtn.setText(L.t("Обновление с GitHub: ВКЛ (24ч)", "Core update from GitHub: ON (24h)"));
+                coreAutoBtn.setTextColor(COL_THINK_FG);
+                coreAutoBtn.setBackground(pillDrawable(COL_THINK_BG, false));
+            } else {
+                coreAutoBtn.setText(L.t("Обновление с GitHub: ВЫКЛ", "Core update from GitHub: OFF"));
+                coreAutoBtn.setTextColor(COL_TEXT_SEC);
+                coreAutoBtn.setBackground(pillDrawable(COL_SURFACE, false));
+            }
+        };
+        refreshCoreAutoBtn.run();
+        coreAutoBtn.setOnClickListener(v -> {
+            curCoreAuto[0] = !curCoreAuto[0];
+            refreshCoreAutoBtn.run();
+        });
+        LinearLayout.LayoutParams caLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+        caLp.bottomMargin = dp(6);
+        box.addView(coreAutoBtn, caLp);
+
+        final Button coreCheckBtn = pillButton(
+                L.t("Проверить обновление ядра", "Check for core update"),
+                COL_SURFACE_ALT, COL_TEXT_PRI, 12, false);
+        LinearLayout.LayoutParams ccLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+        ccLp.bottomMargin = dp(6);
+        box.addView(coreCheckBtn, ccLp);
+
+        final Button coreRollbackBtn = pillButton(
+                L.t("Откатить на встроенное", "Rollback to bundled"),
+                COL_SURFACE, Color.parseColor("#FFB4AB"), 12, false);
+        coreRollbackBtn.setVisibility(CoreUpdater.hasValidOverride(this) ? View.VISIBLE : View.GONE);
+        LinearLayout.LayoutParams crLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+        crLp.bottomMargin = dp(4);
+        box.addView(coreRollbackBtn, crLp);
+
+        final Runnable refreshCoreUi = () -> {
+            coreInfoTv.setText(CoreUpdater.getActiveStatusLabel(MainActivity.this));
+            coreRollbackBtn.setVisibility(CoreUpdater.hasValidOverride(MainActivity.this) ? View.VISIBLE : View.GONE);
+        };
+
+        coreCheckBtn.setOnClickListener(v -> {
+            String checking = L.t("Проверяю duckai-core на GitHub…", "Checking duckai-core on GitHub…");
+            setStatus(checking);
+            Toast.makeText(MainActivity.this, checking, Toast.LENGTH_SHORT).show();
+            CoreUpdater.checkAsync(MainActivity.this, true, new CoreUpdater.CheckCallback() {
+                @Override public void onUpdateAvailable(CoreUpdater.UpdateInfo info) {
+                    runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed()) {
+                            showCoreUpdateDialog(info, refreshCoreUi);
+                        }
+                    });
+                }
+                @Override public void onUpToDate(String activeSha8, boolean isOta) {
+                    runOnUiThread(() -> {
+                        String msg = L.t("Ядро актуально · ", "Core is up to date · ") + activeSha8;
+                        setStatus(msg);
+                        Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
+                        refreshCoreUi.run();
+                    });
+                }
+                @Override public void onError(String message) {
+                    runOnUiThread(() -> {
+                        String msg = L.t("Ошибка проверки ядра: ", "Core check failed: ") + message;
+                        setStatus(msg);
+                        Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
+                    });
+                }
+            });
+        });
+
+        coreRollbackBtn.setOnClickListener(v -> {
+            CoreUpdater.rollbackToBundled(MainActivity.this);
+            duck = null;
+            refreshCoreUi.run();
+            String msg = L.t("Откат на встроенное ядро выполнен.", "Rolled back to bundled core.");
+            setStatus(msg);
+            Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
+        });
+
         final Runnable doSave = () -> {
             stashExtFields.run();
             Prefs.saveServer(
@@ -814,6 +922,7 @@ public class MainActivity extends Activity {
                 bufFishKey[0], bufFishRef[0],
                 bufCustUrl[0], bufCustKey[0], bufCustVoice[0], bufCustModel[0]
             );
+            Prefs.setCoreAutoUpdateEnabled(curCoreAuto[0]);
             if (Prefs.TTS_SYSTEM.equals(curProvider[0]) && ttsEnabled) {
                 ensureTts(this::applySystemTtsParams);
             } else {
@@ -869,6 +978,47 @@ public class MainActivity extends Activity {
             dlg.dismiss();
             showPhoneSetupDialog();
         });
+    }
+
+    void showCoreUpdateDialog(CoreUpdater.UpdateInfo info, Runnable onUpdated) {
+        if (info == null) return;
+        String kb = info.size > 0 ? String.format(Locale.US, "%.1f KB", info.size / 1024f) : "?";
+        String ver = (info.version == null || info.version.isEmpty()) ? info.shortSha() : info.version;
+        String msg = L.t(
+                "Доступно обновление duckai.js (" + ver + ", " + kb + ", sha256 " + info.shortSha() + ").\n\n"
+                        + "Подпись SHA256withRSA будет проверена сертификатом этого APK, "
+                        + "после чего выполнится smoke-test в QuickJS. Переустанавливать APK не нужно.",
+                "A duckai.js core update is available (" + ver + ", " + kb + ", sha256 " + info.shortSha() + ").\n\n"
+                        + "Its SHA256withRSA signature will be verified against this APK certificate, "
+                        + "followed by a QuickJS smoke-test. No APK reinstall needed.");
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(L.t("Обновление ядра", "Core update"))
+            .setMessage(msg)
+            .setPositiveButton(L.t("Обновить", "Update"), (d, w) -> {
+                String dlMsg = L.t("Скачиваю и проверяю ядро…", "Downloading & verifying core…");
+                setStatus(dlMsg);
+                Toast.makeText(MainActivity.this, dlMsg, Toast.LENGTH_SHORT).show();
+                CoreUpdater.downloadAndInstallAsync(MainActivity.this, info, new CoreUpdater.InstallCallback() {
+                    @Override public void onInstalled(CoreUpdater.UpdateInfo installed) {
+                        runOnUiThread(() -> {
+                            duck = null;
+                            String ok = L.t("Ядро обновлено · ", "Core updated · ") + installed.shortSha();
+                            setStatus(ok);
+                            Toast.makeText(MainActivity.this, ok, Toast.LENGTH_LONG).show();
+                            if (onUpdated != null) onUpdated.run();
+                        });
+                    }
+                    @Override public void onError(String message) {
+                        runOnUiThread(() -> {
+                            String err = L.t("Обновление отклонено: ", "Update rejected: ") + message;
+                            setStatus(err);
+                            Toast.makeText(MainActivity.this, err, Toast.LENGTH_LONG).show();
+                        });
+                    }
+                });
+            })
+            .setNegativeButton(L.t("Позже", "Later"), null)
+            .show();
     }
 
     String serverVoiceButtonLabel(String voiceId) {

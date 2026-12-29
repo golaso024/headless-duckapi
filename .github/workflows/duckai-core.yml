@@ -1,0 +1,94 @@
+name: duckai-core-release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'core/duckai.js'
+      - '.github/workflows/duckai-core.yml'
+    tags:
+      - 'duckwatch-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: duckai-core-release
+  cancel-in-progress: false
+
+jobs:
+  sign-and-publish-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Sign core/duckai.js with DUCKWATCH_KEYSTORE_B64 & build core-meta.json
+        env:
+          DUCKWATCH_KEYSTORE_B64: ${{ secrets.DUCKWATCH_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DUCKWATCH_KEYSTORE_B64:-}" ]; then
+            echo "ERROR: DUCKWATCH_KEYSTORE_B64 secret is required to sign duckai.js for OTA." >&2
+            exit 1
+          fi
+          KS_FILE="/tmp/duck.keystore"
+          KS_PASS="${KEYSTORE_PASS:-android}"
+          KEY_ALIAS="${KEY_ALIAS:-duck}"
+          KEY_PASS="${KEY_PASS:-$KS_PASS}"
+          OUT_DIR="/tmp/duckai-core-dist"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
+
+          echo "$DUCKWATCH_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$KS_FILE"
+          cp core/duckai.js "$OUT_DIR/duckai.js"
+
+          keytool -importkeystore \
+            -srckeystore "$KS_FILE" -srcstorepass "$KS_PASS" -srcalias "$KEY_ALIAS" \
+            -destkeystore /tmp/core_sign.p12 -deststoretype PKCS12 \
+            -deststorepass "$KS_PASS" -destkeypass "$KEY_PASS" -noprompt
+
+          openssl pkcs12 -in /tmp/core_sign.p12 -nocerts -nodes -passin "pass:$KS_PASS" -out /tmp/core_key.pem
+          openssl pkcs12 -in /tmp/core_sign.p12 -clcerts -nokeys -passin "pass:$KS_PASS" -out /tmp/core_cert.pem
+          openssl x509 -in /tmp/core_cert.pem -pubkey -noout > /tmp/core_pub.pem
+
+          openssl dgst -sha256 -sign /tmp/core_key.pem -out "$OUT_DIR/duckai.js.sig" "$OUT_DIR/duckai.js"
+          openssl dgst -sha256 -verify /tmp/core_pub.pem -signature "$OUT_DIR/duckai.js.sig" "$OUT_DIR/duckai.js"
+
+          SHA="$(sha256sum "$OUT_DIR/duckai.js" | awk '{print $1}')"
+          SIZE="$(wc -c < "$OUT_DIR/duckai.js" | tr -d ' ')"
+          SHORT="${GITHUB_SHA::7}"
+          NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          cat > "$OUT_DIR/core-meta.json" <<EOF
+          {
+            "version": "${SHORT}",
+            "sha256": "${SHA}",
+            "size": ${SIZE},
+            "updated_at": "${NOW}",
+            "apk_min_version": 16
+          }
+          EOF
+          cat "$OUT_DIR/core-meta.json"
+
+          rm -f "$KS_FILE" /tmp/core_sign.p12 /tmp/core_key.pem /tmp/core_cert.pem /tmp/core_pub.pem
+
+      - name: Publish signed core to rolling Release duckai-core
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="duckai-core"
+          OUT_DIR="/tmp/duckai-core-dist"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$OUT_DIR/duckai.js" "$OUT_DIR/duckai.js.sig" "$OUT_DIR/core-meta.json" --clobber
+          else
+            gh release create "$TAG" "$OUT_DIR/duckai.js" "$OUT_DIR/duckai.js.sig" "$OUT_DIR/core-meta.json" \
+              --title "duckai-core (Signed OTA)" \
+              --notes "Latest signed core/duckai.js for opt-in DuckWatch OTA updates (verified against the APK signing certificate)." \
+              --latest=false
+          fi

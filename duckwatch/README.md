@@ -35,6 +35,7 @@ Built **without Gradle or Android Studio** — the final signed APK is only **~1
   - **Separate per-provider credential slots** — switching providers keeps every saved key intact.
 - **Phone / PC QR Setup (no watch typing!):** tap **`Setup from phone (QR)`** in `⚙` to spin up a temporary PIN-protected local HTTP server (`ServerSocket` on your Wi-Fi) with an on-watch QR code. Configure your server URL/key and **multiple TTS providers at once** in a mobile-friendly web form; auto-stops on save, close, or after 3 minutes.
 - **Quick TTS switcher:** long-press the **`🔊`** icon button for 1-tap switching across all configured TTS providers and synced VPS voices.
+- **Opt-in signed OTA `duckai.js` updates (`v0.16+`):** disabled by default (`OFF`). When enabled in `⚙`, checks the rolling [`duckai-core`](https://github.com/golaso024/headless-duckapi/releases/tag/duckai-core) GitHub Release every 24h (or manually on demand), verifies `SHA-256` and `SHA256withRSA` signature against the APK's own signing certificate, runs a QuickJS load smoke-test, atomically replaces `duckai.js` without reinstalling the APK, and supports manual + automatic rollback to the bundled core.
 - **Tiny-screen friendly formatting** — concise 1–3 sentence plain-text prompt + automatic stripping of `<citation>` tags, markdown, and LaTeX delimiters.
 
 ## Project Structure
@@ -44,9 +45,10 @@ duckjs.c                         QuickJS <-> JNI bridge (libduckjs.so) / CLI (li
 res/                             adaptive pixel-duck launcher icon (XML vectors)
 AndroidManifest.xml              manifest (minSdk 26, targetSdk 28)
 src/com/golaso/duckwatch/
-  MainActivity.java              M3 Expressive UI, voice input, Settings, QR & quick TTS dialogs
-  DuckJS.java                    JNI bridge, OkHttp HTTP/2, cache, 429 guard, history
-  Prefs.java                     SharedPreferences (server, per-provider TTS slots, HTTP confirm)
+  MainActivity.java              M3 Expressive UI, voice input, Settings, QR, OTA & quick TTS dialogs
+  DuckJS.java                    JNI bridge, OkHttp HTTP/2, cache, 429 guard, history, OTA fallback
+  CoreUpdater.java               opt-in signed OTA updater for core/duckai.js (SHA-256 + APK cert)
+  Prefs.java                     SharedPreferences (server, per-provider TTS slots, HTTP confirm, OTA)
   TtsClient.java                 external TTS client + ElevenLabs & VPS voices 24h cache
   QrLite.java                    zero-dependency QR encoder (Byte mode, EC-L, v1–v4)
   SetupServer.java               temporary PIN-protected local HTTP setup server (multi-TTS UI)

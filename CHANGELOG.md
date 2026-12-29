@@ -1,5 +1,11 @@
 # Changelog
 
+## DuckWatch v0.16 (2026-12-29) — Opt-in Signed OTA Core Updates
+
+- **Signed OTA updater (`CoreUpdater.java`):** update `core/duckai.js` without reinstalling `DuckWatch.apk`. Downloads `duckai.js`, `duckai.js.sig`, and `core-meta.json` from the rolling `duckai-core` GitHub Release over HTTPS, checks size bounds, verifies `SHA-256` and `SHA256withRSA` against the **APK's own signing certificate**, runs a QuickJS `nativeLoadModule` smoke-test (8 MB stack, mutex-guarded against concurrent loads), and atomically swaps `files/duckai.js`.
+- **Off by default (opt-in):** `core_auto_update` defaults to `false`. Settings (`⚙`) adds the `duckai.js Core (OTA)` section with active core status/SHA-8, `OFF / ON (24h)` toggle, manual `Check for core update` button, update confirmation dialog, and `Rollback to bundled` button. Automatic rollback also triggers if an OTA override fails to load or after installing a newer APK `versionCode`.
+- **Zero-new-secret CI workflow (`.github/workflows/duckai-core.yml`):** reuses `DUCKWATCH_KEYSTORE_B64` to sign `core/duckai.js` and publish `duckai.js`, `duckai.js.sig`, and `core-meta.json` (`apk_min_version: 16`) to the rolling `duckai-core` release (`--latest=false`, concurrency-serialized).
+
 ## v1.5.0 (2026-12-29) — Monorepo Layout & `core/duckai.js` v3 Hardening
 
 ### Repository Structure (breaking for existing `git pull` / `systemd` paths)

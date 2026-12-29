@@ -419,13 +419,30 @@ public class DuckJS {
         lastRequestCount = 0;
         Thread t = new Thread(null, () -> {
             try {
-                final long h = nativeCreate();
+                long h = nativeCreate();
                 byte[] src = cachedCoreBytes;
+                boolean fromOta = false;
                 if (src == null) {
+                    CoreUpdater.ActiveCore ac = CoreUpdater.loadActiveCore(App.ctx);
+                    src = ac.bytes;
+                    fromOta = ac.fromOta;
+                    cachedCoreBytes = src;
+                } else {
+                    fromOta = CoreUpdater.hasValidOverride(App.ctx);
+                }
+                String lr;
+                synchronized (DuckJS.class) {
+                    lr = nativeLoadModule(h, src);
+                }
+                if (!"OK".equals(lr) && fromOta) {
+                    CoreUpdater.rollbackToBundled(App.ctx);
                     src = readAsset("duckai.js");
                     cachedCoreBytes = src;
+                    h = nativeCreate();
+                    synchronized (DuckJS.class) {
+                        lr = nativeLoadModule(h, src);
+                    }
                 }
-                String lr = nativeLoadModule(h, src);
                 if (!"OK".equals(lr)) {
                     cb.onError(L.t("Ядро не загрузилось: " + lr, "Core failed to load: " + lr));
                     return;
